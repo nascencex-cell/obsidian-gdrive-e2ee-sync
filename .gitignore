@@ -1,0 +1,10 @@
+node_modules/
+main.js
+*.js.map
+data.json
+coverage/
+.vitest/
+*.ogdtmp
+*.ogdpart
+.DS_Store
+Thumbs.db

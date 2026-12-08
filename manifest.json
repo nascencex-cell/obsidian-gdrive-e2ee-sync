@@ -1,0 +1,10 @@
+{
+  "id": "gdrive-e2ee-sync",
+  "name": "Drive E2EE Sync",
+  "version": "1.0.0",
+  "minAppVersion": "1.5.0",
+  "description": "Sync vault notes and large attachments with Google Drive using optional end-to-end encryption and resumable chunked transfers.",
+  "author": "nascencex-cell",
+  "authorUrl": "https://github.com/nascencex-cell",
+  "isDesktopOnly": false
+}

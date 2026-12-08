@@ -1,0 +1,139 @@
+/* Drive E2EE Sync plugin styles */
+
+@keyframes ogd-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ogd-ribbon-syncing svg {
+  animation: ogd-spin 1.4s linear infinite;
+  color: var(--interactive-accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ogd-ribbon-syncing svg {
+    animation: none;
+  }
+}
+
+.gdrive-e2ee-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gdrive-e2ee-status-bar.is-syncing {
+  color: var(--interactive-accent);
+}
+
+.gdrive-e2ee-status-bar.is-error {
+  color: var(--text-error);
+}
+
+.ogd-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ogd-full-width-input {
+  width: 100%;
+}
+
+.ogd-summary-meta {
+  font-size: 0.88em;
+  color: var(--text-muted);
+}
+
+.gdrive-e2ee-device-code-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin: 8px 0;
+  border-radius: 8px;
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.gdrive-e2ee-device-code-value {
+  font-family: var(--font-monospace);
+  font-size: 1.5em;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  user-select: all;
+}
+
+.gdrive-e2ee-callout {
+  padding: 10px 12px;
+  margin: 6px 0;
+  border-radius: 6px;
+  background-color: var(--background-secondary);
+  border-left: 3px solid var(--interactive-accent);
+  font-size: 0.92em;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.gdrive-e2ee-callout.is-warning {
+  border-left-color: var(--text-warning);
+  color: var(--text-normal);
+}
+
+.gdrive-e2ee-callout:empty {
+  display: none;
+}
+
+.gdrive-e2ee-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.gdrive-e2ee-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.gdrive-e2ee-summary-card {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background-color: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+}
+
+.gdrive-e2ee-summary-label {
+  font-size: 0.8em;
+  color: var(--text-muted);
+}
+
+.gdrive-e2ee-summary-value {
+  font-size: 1.2em;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.gdrive-e2ee-list {
+  max-height: 180px;
+  overflow-y: auto;
+  padding-left: 18px;
+  margin: 4px 0 10px;
+  font-family: var(--font-monospace);
+  font-size: 0.86em;
+}
+
+.gdrive-e2ee-textarea {
+  width: 100%;
+  min-height: 110px;
+  font-family: var(--font-monospace);
+  font-size: 0.9em;
+}
