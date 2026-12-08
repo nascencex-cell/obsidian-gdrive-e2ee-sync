@@ -12,7 +12,7 @@ export type ConflictStrategy =
 
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
 export const DRIVE_CHUNK_ALIGNMENT = 262144;
-export const PLUGIN_ID = "gdrive-e2ee-sync";
+export const PLUGIN_ID = "encrypted-drive-sync";
 export const PQC_KEYRING_FILENAME = ".ogd-keyring.json";
 
 export interface PqcKdfParams {

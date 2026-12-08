@@ -59,7 +59,7 @@ interface PendingPkceState {
 }
 
 const MANUAL_PKCE_REDIRECT_URI = "http://127.0.0.1:53682/callback";
-const PROTOCOL_AUTH_ACTION = "gdrive-e2ee-sync-auth";
+const PROTOCOL_AUTH_ACTION = "encrypted-drive-sync-auth";
 
 function generateDeviceId(): string {
 	const bytes = new Uint8Array(4);

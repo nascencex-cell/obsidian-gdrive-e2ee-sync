@@ -210,7 +210,7 @@ describe("oauth", () => {
 
     expect(
       parseAuthCallbackInput(
-        "obsidian://gdrive-e2ee-sync-auth?code=4/0Amobile_code&state=st-99",
+        "obsidian://encrypted-drive-sync-auth?code=4/0Amobile_code&state=st-99",
         "st-99"
       )
     ).toBe("4/0Amobile_code");
@@ -228,7 +228,7 @@ describe("oauth", () => {
 
     expect(() =>
       parseAuthCallbackInput(
-        "obsidian://gdrive-e2ee-sync-auth?error=access_denied&error_description=User+denied"
+        "obsidian://encrypted-drive-sync-auth?error=access_denied&error_description=User+denied"
       )
     ).toThrow(/access_denied/i);
   });

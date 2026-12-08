@@ -1,6 +1,6 @@
 {
   "name": "obsidian-gdrive-e2ee-sync",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Sync vault notes and large attachments with Google Drive using optional end-to-end encryption and resumable chunked transfers.",
   "main": "main.js",
   "license": "MIT",

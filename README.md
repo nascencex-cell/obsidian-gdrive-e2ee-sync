@@ -1,4 +1,4 @@
-# Drive E2EE Sync for Obsidian
+# Encrypted Drive Sync for Obsidian
 
 [English](#english) | [中文说明](#中文说明)
 
@@ -6,7 +6,7 @@
 
 ## English
 
-**Drive E2EE Sync** synchronizes your Obsidian vault—from lightweight Markdown notes to multi-gigabyte media attachments—directly with your own **Google Drive** (including 2 TB / 5 TB / 20 TB Google One storage plans) across **Windows, macOS, Linux, iOS, and Android**, with **switchable Post-Quantum Hybrid Encryption (`ML-KEM-1024 + X25519 + AES-256-GCM`)**, **Classic E2EE (`AES-256-GCM`)**, or **Plaintext** storage.
+**Encrypted Drive Sync** synchronizes your Obsidian vault—from lightweight Markdown notes to multi-gigabyte media attachments—directly with your own **Google Drive** (including 2 TB / 5 TB / 20 TB Google One storage plans) across **Windows, macOS, Linux, iOS, and Android**, with **switchable Post-Quantum Hybrid Encryption (`ML-KEM-1024 + X25519 + AES-256-GCM`)**, **Classic E2EE (`AES-256-GCM`)**, or **Plaintext** storage.
 
 ### Key Features
 
@@ -26,7 +26,7 @@
   - Designed for both **4+ offline devices** and **simultaneous online edits**: uses three-way reconciliation (**Local vs. Local Sync Index vs. Google Drive**) paired with **ETag (`If-Match`) + revision CAS pre-flight guards** so concurrent online overwrites (`HTTP 412` / revision mismatch) automatically pivot into conflict preservation with zero silent overwrites.
   - Default **`keep-both`** conflict resolution preserves local edits as `<name>.conflict-<deviceId>-<timestamp>.<ext>` and syncs the copy to Google Drive so every device sees both versions with **zero data loss**. Also supports `newer-wins`, `local-wins`, and `remote-wins`.
 - **Privacy & Safety Defaults**:
-  - `.obsidian/plugins/gdrive-e2ee-sync/**` (OAuth tokens, client secret, saved passphrase), `.git/**`, `.ogd-keyring.json`, `*.ogdtmp`, and `*.ogdpart` are **unconditionally excluded** from user-file sync.
+  - `.obsidian/plugins/encrypted-drive-sync/**` (OAuth tokens, client secret, saved passphrase), `.git/**`, `.ogd-keyring.json`, `*.ogdtmp`, and `*.ogdpart` are **unconditionally excluded** from user-file sync.
   - Remote key-check verification (`PassphraseMismatchError`) stops immediately before modifying any local or remote file if a wrong passphrase is entered on a new device.
 
 ---
@@ -111,7 +111,7 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 1. On each of your 4 devices (Windows, macOS/Linux, iOS, Android), install **BRAT** (*Obsidian42 - BRAT*) from **Settings → Community plugins → Browse**.
 2. Enable **BRAT**, open its settings, and click **Add Beta plugin**.
 3. Paste the GitHub repository URL (e.g. `https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync`) and click **Add Plugin**.
-4. Enable **Drive E2EE Sync** under **Settings → Community plugins**.
+4. Enable **Encrypted Drive Sync** under **Settings → Community plugins**.
 5. Repeat on your remaining devices—BRAT will automatically pull future GitHub Releases on all devices.
 
 #### Option B: Direct Manual Installation
@@ -119,10 +119,10 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 1. Download `main.js`, `manifest.json`, and `styles.css` from the latest GitHub Release (or build locally with `npm ci` and `npm run build`).
 2. On each device, create the folder:
    ```text
-   <YourVault>/.obsidian/plugins/gdrive-e2ee-sync/
+   <YourVault>/.obsidian/plugins/encrypted-drive-sync/
    ```
 3. Copy `main.js`, `manifest.json`, and `styles.css` into that folder.
-4. Restart Obsidian (or click the reload icon in **Community plugins**) and enable **Drive E2EE Sync**.
+4. Restart Obsidian (or click the reload icon in **Community plugins**) and enable **Encrypted Drive Sync**.
 5. Configure your Google OAuth Client ID/Secret, set the **same Remote root folder**, **same Storage mode**, and (for E2EE) the **same Passphrase** on all 4 devices.
 
 ---
@@ -141,7 +141,7 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 
 ## 中文说明
 
-**Drive E2EE Sync** 是一款跨平台 Obsidian 同步插件，支持将你的笔记与大体积附件（PDF、视频、音频、归档包等）直接同步到你自己的 **Google Drive**（充分利用 2TB / 5TB / 20TB Google One 网盘空间），全面支持 **Windows、macOS、Linux、iOS 和 Android**，支持 **后量子混合端到端加密（`ML-KEM-1024 + X25519 + AES-256-GCM`）**、**经典端到端加密（`AES-256-GCM`）** 与 **明文模式** 自由切换。
+**Encrypted Drive Sync** 是一款跨平台 Obsidian 同步插件，支持将你的笔记与大体积附件（PDF、视频、音频、归档包等）直接同步到你自己的 **Google Drive**（充分利用 2TB / 5TB / 20TB Google One 网盘空间），全面支持 **Windows、macOS、Linux、iOS 和 Android**，支持 **后量子混合端到端加密（`ML-KEM-1024 + X25519 + AES-256-GCM`）**、**经典端到端加密（`AES-256-GCM`）** 与 **明文模式** 自由切换。
 
 ### 核心特性
 
@@ -161,7 +161,7 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
   - 采用 **本地文件 / 本地同步索引 / Google Drive 云端** 三方比对，并结合 **ETag（`If-Match`）与版本 CAS 前置校验**：即便多台设备**同时在线**修改同一篇笔记触发 `HTTP 412` 并发冲突，也会自动转入冲突保留流程，绝不静默覆盖。
   - 默认冲突策略为 **`keep-both`（保留双版本）**：当多台设备编辑同一篇笔记时，自动将本地版本另存为 `<文件名>.conflict-<设备ID>-<时间戳>.<扩展名>` 并同步到云端，确保所有设备都能看到两个版本，**绝不丢数据**。同时支持 `newer-wins`、`local-wins`、`remote-wins`。
 - **内置安全防线**：
-  - 插件自身配置目录 `.obsidian/plugins/gdrive-e2ee-sync/**`（包含 OAuth 凭证、密钥、本地记住的口令）、`.git/**`、`.ogd-keyring.json`、`*.ogdtmp` 与 `*.ogdpart` 会被**强制排除**，绝不作为普通笔记同步。
+  - 插件自身配置目录 `.obsidian/plugins/encrypted-drive-sync/**`（包含 OAuth 凭证、密钥、本地记住的口令）、`.git/**`、`.ogd-keyring.json`、`*.ogdtmp` 与 `*.ogdpart` 会被**强制排除**，绝不作为普通笔记同步。
   - 新设备输入错误加密口令时，校验云端 `keyCheck` 失败会立即抛出 `PassphraseMismatchError` 并中止，绝不覆盖或损坏任何文件。
 
 ---
@@ -231,15 +231,15 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 1. 在 4 台设备的 Obsidian 中，前往 **设置 → 第三方插件 → 社区插件市场**，搜索并安装启用 **BRAT**（*Obsidian42 - BRAT*）。
 2. 打开 BRAT 设置，点击 **Add Beta plugin**。
 3. 输入你的 GitHub 仓库地址（如 `https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync`）并添加。
-4. 在第三方插件列表中启用 **Drive E2EE Sync**，今后发布新版本时 BRAT 可一键同步更新全部设备。
+4. 在第三方插件列表中启用 **Encrypted Drive Sync**，今后发布新版本时 BRAT 可一键同步更新全部设备。
 
 #### 方式二：手动复制安装
 
 1. 从 GitHub Releases 下载 `main.js`、`manifest.json` 和 `styles.css`（或在本地运行 `npm ci` 与 `npm run build` 生成）。
 2. 在每台设备的仓库目录下新建：
    ```text
-   <你的仓库目录>/.obsidian/plugins/gdrive-e2ee-sync/
+   <你的仓库目录>/.obsidian/plugins/encrypted-drive-sync/
    ```
 3. 将 `main.js`、`manifest.json`、`styles.css` 三个文件放入该目录。
-4. 重启 Obsidian 或刷新第三方插件列表，启用 **Drive E2EE Sync**。
+4. 重启 Obsidian 或刷新第三方插件列表，启用 **Encrypted Drive Sync**。
 5. 在 4 台设备上填写你的 Google OAuth 凭据，保持 **Remote root folder（云端根目录名）**、**Storage mode（存储模式）** 以及（E2EE 模式下的）**加密口令** 一致，即可开始跨设备同步。

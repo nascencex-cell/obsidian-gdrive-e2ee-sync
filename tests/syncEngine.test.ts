@@ -1193,7 +1193,7 @@ describe("SyncEngine", () => {
 		devA.adapter.seedFile("notes/empty.md", new Uint8Array(0), 10_000);
 		devA.adapter.seedFile("notes/valid.md", "Hello world", 10_000);
 		// Excluded paths (must NEVER be uploaded)
-		devA.adapter.seedFile(".obsidian/plugins/gdrive-e2ee-sync/data.json", "secret", 10_000);
+		devA.adapter.seedFile(".obsidian/plugins/encrypted-drive-sync/data.json", "secret", 10_000);
 		devA.adapter.seedFile(".git/HEAD", "ref: refs/heads/main", 10_000);
 		devA.adapter.seedFile(".obsidian/workspace.json", "{}", 10_000);
 

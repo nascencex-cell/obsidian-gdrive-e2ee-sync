@@ -258,7 +258,7 @@ describe("ObsidianChunkFileAdapter", () => {
     await fs.promises.mkdir(path.join(tmpRoot, ".git"), { recursive: true });
     await fs.promises.writeFile(path.join(tmpRoot, ".git", "HEAD"), "ref");
     await fs.promises.mkdir(
-      path.join(tmpRoot, ".obsidian", "plugins", "gdrive-e2ee-sync"),
+      path.join(tmpRoot, ".obsidian", "plugins", "encrypted-drive-sync"),
       { recursive: true }
     );
     await fs.promises.writeFile(
@@ -266,7 +266,7 @@ describe("ObsidianChunkFileAdapter", () => {
         tmpRoot,
         ".obsidian",
         "plugins",
-        "gdrive-e2ee-sync",
+        "encrypted-drive-sync",
         "data.json"
       ),
       "{}"
