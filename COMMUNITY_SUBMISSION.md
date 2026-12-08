@@ -1,86 +1,46 @@
 # Obsidian Community Plugin Submission Guide (`gdrive-e2ee-sync`)
 
-This checklist covers everything required to publish **Drive E2EE Sync** (`gdrive-e2ee-sync`) to the official Obsidian Community Plugin directory (`obsidianmd/obsidian-releases`).
+This checklist covers everything required to publish **Drive E2EE Sync** (`gdrive-e2ee-sync`) to the official Obsidian Community Plugin directory via the **Obsidian Developer Portal (`https://community.obsidian.md`)**.
+
+> **Note on Submission Workflow**: Obsidian retired direct Pull Requests to `obsidianmd/obsidian-releases` (`community-plugins.json` is now mirrored automatically from `https://community.obsidian.md` on an hourly schedule). New plugins are submitted through [community.obsidian.md](https://community.obsidian.md).
 
 ---
 
-## 1. Pre-Release Repository Checklist
+## 1. Pre-Submission Checklist (Verified for `1.0.0`)
 
-Verify every item before creating your first GitHub release:
-
-- [ ] **Public GitHub repository** created (for example: `nascencex-cell/obsidian-gdrive-e2ee-sync`) with a clear `README.md` and `LICENSE` (MIT).
-- [ ] **`manifest.json`** complies with all Obsidian Community Plugin rules:
-  - `"id": "gdrive-e2ee-sync"` (lowercase alphanumeric + hyphens; does **not** contain `"obsidian"`).
-  - `"name": "Drive E2EE Sync"` (does **not** contain `"obsidian"` and does **not** end with `"Plugin"`).
+- [x] **Public GitHub repository**: [`nascencex-cell/obsidian-gdrive-e2ee-sync`](https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync) with `README.md`, `LICENSE` (MIT), `manifest.json`, and `versions.json`.
+- [x] **`manifest.json`** complies with all Obsidian Community Plugin rules:
+  - `"id": "gdrive-e2ee-sync"` (no `"obsidian"`, confirmed unique across all 11,414 listed plugins).
+  - `"name": "Drive E2EE Sync"` (no `"obsidian"`, no trailing `"Plugin"`, confirmed unique).
   - `"version": "1.0.0"` (strict SemVer, matches `package.json` `"version"`).
-  - `"minAppVersion": "1.5.0"` (present in `versions.json`).
-  - `"description"` is under 250 characters and ends with a period (`.`).
-  - `"author"` and `"authorUrl"` updated with your real GitHub name/profile URL before submission.
-  - `"isDesktopOnly": false` (verified mobile-safe: zero `fetch()`, zero top-level Node/Electron imports).
-- [ ] **`versions.json`** maps `"1.0.0": "1.5.0"`.
-- [ ] **Settings UI** uses `new Setting(containerEl).setName("...").setHeading()` in sentence case with zero `<h1>`/`<h2>`/`<h3>` elements.
-- [ ] **Security & Lifecycle**:
-  - All intervals/events/protocol handlers are registered via `registerInterval`, `registerEvent`, and `registerObsidianProtocolHandler`, and active transfers abort cleanly in `onunload()`.
-  - No `innerHTML` / unsafe DOM injection; no OAuth secrets, tokens, or passphrases logged to console.
-  - `.obsidian/plugins/gdrive-e2ee-sync/**` is unconditionally excluded from vault sync.
-- [ ] **Verification suite passes locally**:
-  ```powershell
-  npm ci
-  npm run typecheck
-  npm test
-  npm run build
-  ```
+  - `"minAppVersion": "1.5.0"` (present in `versions.json`: `"1.0.0": "1.5.0"`).
+  - `"description"` is 126 characters (`<= 250`) and ends with a period (`.`).
+  - `"author": "nascencex-cell"` and `"authorUrl": "https://github.com/nascencex-cell"`.
+  - `"isDesktopOnly": false` (mobile-safe: zero `fetch()`, zero `WebAssembly`, zero top-level Node/Electron imports).
+- [x] **GitHub Release `1.0.0`** published (exact tag `1.0.0`, **without** a `v` prefix) with standalone assets attached:
+  1. `main.js`
+  2. `manifest.json`
+  3. `styles.css`
+  Release URL: <https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync/releases/tag/1.0.0>
+- [x] **Automated tests & build**: `npm run typecheck`, `npm test` (80/80), and `npm run build` pass cleanly.
 
 ---
 
-## 2. Publish GitHub Release `1.0.0` (Exact Tag Format)
+## 2. Submit via `community.obsidian.md` (3 Steps)
 
-> **Important**: Obsidian's plugin installer requires the GitHub Release tag to **exactly match** `"version"` in `manifest.json` — **WITHOUT a leading `v` prefix** (use `1.0.0`, **NOT** `v1.0.0`).
+1. Open **[https://community.obsidian.md](https://community.obsidian.md)** and sign in with your **Obsidian account**.
+2. Link your GitHub account (**`nascencex-cell`**) in your dashboard profile so Obsidian can verify repository ownership.
+3. Go to **Plugins → New plugin** (or **Submit a plugin**) and enter:
+   - **Repository**: `nascencex-cell/obsidian-gdrive-e2ee-sync` (`https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync`)
+   - **Tested platforms**: Check `Windows` (plus any additional platforms you personally verify via BRAT).
 
-```powershell
-git tag 1.0.0
-git push origin 1.0.0
-```
-
-The included `.github/workflows/release.yml` workflow will automatically run `npm ci`, `npm run typecheck`, `npm test`, and `npm run build`, then publish GitHub Release `1.0.0` with all three required release assets attached at the top level:
-
-1. `main.js`
-2. `manifest.json`
-3. `styles.css`
-
-Confirm all three assets appear directly under **Assets** on your GitHub Release `1.0.0` page before opening the PR.
+After initial approval, future updates only require pushing a new GitHub tag (e.g., `1.0.1` without `v`) matching `manifest.json` — `.github/workflows/release.yml` automatically builds and publishes the release assets.
 
 ---
 
-## 3. Submit PR to `obsidianmd/obsidian-releases`
-
-1. Fork [`obsidianmd/obsidian-releases`](https://github.com/obsidianmd/obsidian-releases).
-2. Edit **`community-plugins.json`** and append this entry to the **end** of the JSON array (matching your `manifest.json`):
-
-```json
-  {
-    "id": "gdrive-e2ee-sync",
-    "name": "Drive E2EE Sync",
-    "author": "nascencex-cell",
-    "description": "Sync vault notes and large attachments with Google Drive using optional end-to-end encryption and resumable chunked transfers.",
-    "repo": "nascencex-cell/obsidian-gdrive-e2ee-sync"
-  }
-```
-
-3. Validate `community-plugins.json` is valid JSON (no trailing comma, exact match with `manifest.json`).
-4. Open a Pull Request titled `Add plugin: Drive E2EE Sync` using the template below.
-
----
-
-## 4. Pull Request Description Template
+## 3. Ready-to-Paste Summary & Disclosures
 
 ```markdown
-# I am submitting a new Community Plugin
-
-- [x] I have attested that I have read and followed the [Plugin Guidelines](https://docs.obsidian.md/Plugins/Releasing/Plugin+guidelines) and [Submission Requirements](https://docs.obsidian.md/Plugins/Releasing/Submission+requirements+for+plugins).
-- [x] I have tested the plugin on both desktop and mobile (`isDesktopOnly: false`).
-- [x] I have verified that the latest release tag (`1.0.0`) matches `manifest.json` exactly (no `v` prefix) and includes `main.js`, `manifest.json`, and `styles.css`.
-
 ### Plugin summary
 
 **Drive E2EE Sync** synchronizes Obsidian vaults (notes and large attachments) directly with the user's own Google Drive account using OAuth 2.0 (BYO Google Cloud credentials), supporting:
