@@ -46,7 +46,23 @@ jobs:
           test -f styles.css
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        id: attest_primary
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+
+      - name: Wait before retrying build provenance attestation
+        if: steps.attest_primary.outcome == 'failure'
+        run: sleep 10
+
+      - name: Retry build provenance attestation
+        if: steps.attest_primary.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             main.js
