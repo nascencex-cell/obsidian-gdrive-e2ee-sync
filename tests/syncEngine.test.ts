@@ -7,6 +7,7 @@ import {
 	DEFAULT_SETTINGS,
 	DRIVE_CHUNK_ALIGNMENT,
 	PQC_KEYRING_FILENAME,
+	buildDefaultExcludePatterns,
 	type DriveBackend,
 	type DriveDownloadParams,
 	type DriveMoveParams,
@@ -544,14 +545,16 @@ function createDevice(
 		deviceId: string;
 		passphrase?: string | null;
 		isMobile?: boolean;
+		configDir?: string;
 		settingsPatch?: Partial<PluginSettings>;
 	}
 ): SimulatedDevice {
+	const configDir = options.configDir ?? ".obsidian";
 	const adapter = new InMemoryChunkFileAdapter({ isMobile: options.isMobile });
 	const stateStore = new SyncStateStore(createEmptySyncState());
 	let settings: PluginSettings = {
 		...DEFAULT_SETTINGS,
-		excludePatterns: [...DEFAULT_SETTINGS.excludePatterns],
+		excludePatterns: buildDefaultExcludePatterns(configDir),
 		deviceId: options.deviceId,
 		chunkSizeBytes: DRIVE_CHUNK_ALIGNMENT, // 256 KiB for fast multi-chunk tests
 		encryptionMode: "e2ee",
@@ -574,6 +577,7 @@ function createDevice(
 		getSettings: () => settings,
 		updateSettings,
 		getPassphrase: () => passphrase,
+		getConfigDir: () => configDir,
 		pqcKdfParams: { m: 1024, t: 1, p: 1 },
 	});
 
@@ -1906,5 +1910,86 @@ describe("SyncEngine", () => {
 		]);
 		expect(textDecoder.decode(drive.getRawBytesByRemotePath("notes/journey.md")!)).toBe(noteText);
 		expect(bytesEqual(drive.getRawBytesByRemotePath("assets/blob.bin")!, binData)).toBe(true);
+	});
+
+	it("17. custom configDir (e.g. .obsidian-mobile) excludes plugin data, legacy plugin folder, and workspace files across sync and migration", async () => {
+		const drive = new InMemoryDriveBackend();
+		const passphrase = "custom-config-dir-passphrase!";
+		const customConfigDir = ".obsidian-mobile";
+
+		const devA = createDevice(drive, {
+			deviceId: "custom-cfg-A",
+			passphrase,
+			configDir: customConfigDir,
+		});
+
+		devA.adapter.seedFile("notes/mobile-sync.md", "# Mobile Note", 10_000);
+		devA.adapter.seedFile(`${customConfigDir}/app.json`, '{"vimMode":true}', 10_000);
+		// Sensitive & workspace files inside custom configDir (must NEVER be uploaded)
+		devA.adapter.seedFile(
+			`${customConfigDir}/plugins/encrypted-drive-sync/data.json`,
+			'{"tokens":"secret"}',
+			10_000
+		);
+		devA.adapter.seedFile(
+			`${customConfigDir}/plugins/gdrive-e2ee-sync/data.json`,
+			'{"legacy":"secret"}',
+			10_000
+		);
+		devA.adapter.seedFile(`${customConfigDir}/workspace.json`, "{}", 10_000);
+		devA.adapter.seedFile(`${customConfigDir}/workspace-mobile.json`, "{}", 10_000);
+		devA.adapter.seedFile(
+			`${customConfigDir}/plugins/obsidian-local-rest-api/data.json`,
+			'{"apiKey":"secret"}',
+			10_000
+		);
+
+		const sumA = await devA.engine.runSync();
+		expect(sumA.errors).toEqual([]);
+		expect(sumA.uploaded).toBe(2);
+		expect(drive.getAllRecords().map((r) => r.remotePath).sort()).toEqual([
+			`${customConfigDir}/app.json`,
+			"notes/mobile-sync.md",
+		]);
+
+		// Verify live migration also respects custom configDir exclusions
+		const mig = await devA.engine.migrateEncryptionMode("plain", null, undefined, false);
+		expect(mig.errors).toEqual([]);
+		expect(mig.uploaded).toBe(2);
+		expect(drive.getAllRecords().map((r) => r.remotePath).sort()).toEqual([
+			`${customConfigDir}/app.json`,
+			"notes/mobile-sync.md",
+		]);
+
+		// Inject excluded files remotely and verify Device B with custom configDir ignores them on download
+		const rootId = devA.getSettings().remoteRootFolderId;
+		await drive.injectForeignFile({
+			rootFolderId: rootId,
+			remotePath: `${customConfigDir}/plugins/encrypted-drive-sync/data.json`,
+			bytes: textEncoder.encode('{"injected":"secret"}'),
+			appProperties: { m: "p", fn: "0" },
+		});
+		await drive.injectForeignFile({
+			rootFolderId: rootId,
+			remotePath: `${customConfigDir}/workspace.json`,
+			bytes: textEncoder.encode('{"injected":"workspace"}'),
+			appProperties: { m: "p", fn: "0" },
+		});
+
+		const devB = createDevice(drive, {
+			deviceId: "custom-cfg-B",
+			passphrase: null,
+			configDir: customConfigDir,
+			settingsPatch: { encryptionMode: "plain" },
+		});
+		const sumB = await devB.engine.runSync();
+		expect(sumB.errors).toEqual([]);
+		expect(sumB.downloaded).toBe(2);
+		expect(devB.readText("notes/mobile-sync.md")).toBe("# Mobile Note");
+		expect(devB.readText(`${customConfigDir}/app.json`)).toBe('{"vimMode":true}');
+		expect(
+			devB.adapter.getRawFile(`${customConfigDir}/plugins/encrypted-drive-sync/data.json`)
+		).toBeUndefined();
+		expect(devB.adapter.getRawFile(`${customConfigDir}/workspace.json`)).toBeUndefined();
 	});
 });

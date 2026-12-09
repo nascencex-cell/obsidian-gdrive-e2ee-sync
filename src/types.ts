@@ -13,7 +13,33 @@ export type ConflictStrategy =
 export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
 export const DRIVE_CHUNK_ALIGNMENT = 262144;
 export const PLUGIN_ID = "encrypted-drive-sync";
+export const LEGACY_PLUGIN_ID = "gdrive-e2ee-sync";
 export const PQC_KEYRING_FILENAME = ".ogd-keyring.json";
+
+export const DEFAULT_EXCLUDE_PATTERNS: readonly string[] = [
+  ".ogd-keyring.json",
+  "*.ogdtmp",
+  "*.ogdpart",
+  ".git/**",
+  ".trash/**",
+  ".DS_Store",
+  "Thumbs.db",
+];
+
+export function buildDefaultExcludePatterns(configDir: string): string[] {
+  const cleanConfigDir = configDir
+    .replace(/\\/g, "/")
+    .replace(/\/+/g, "/")
+    .replace(/^\/+|\/+$/g, "");
+  if (!cleanConfigDir) {
+    return [...DEFAULT_EXCLUDE_PATTERNS];
+  }
+  return [
+    `${cleanConfigDir}/workspace*.json`,
+    `${cleanConfigDir}/plugins/obsidian-local-rest-api/**`,
+    ...DEFAULT_EXCLUDE_PATTERNS,
+  ];
+}
 
 export interface PqcKdfParams {
   algorithm: "argon2id";
@@ -95,13 +121,7 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   syncOnModifyDebounceSeconds: 30,
   conflictStrategy: "keep-both",
   maxMobileFileSizeMB: 150,
-  excludePatterns: [
-    ".obsidian/workspace*.json",
-    ".obsidian/plugins/obsidian-local-rest-api/**",
-    ".trash/**",
-    ".DS_Store",
-    "Thumbs.db",
-  ],
+  excludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
   deviceId: "",
 };
 

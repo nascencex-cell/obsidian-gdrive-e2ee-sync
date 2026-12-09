@@ -6,11 +6,11 @@
 
 ## English
 
-**Encrypted Drive Sync** synchronizes your Obsidian vault—from lightweight Markdown notes to multi-gigabyte media attachments—directly with your own **Google Drive** (including 2 TB / 5 TB / 20 TB Google One storage plans) across **Windows, macOS, Linux, iOS, and Android**, with **switchable Post-Quantum Hybrid Encryption (`ML-KEM-1024 + X25519 + AES-256-GCM`)**, **Classic E2EE (`AES-256-GCM`)**, or **Plaintext** storage.
+**Encrypted Drive Sync** (`v1.0.2`, requires Obsidian `1.14.0+`) synchronizes your Obsidian vault—from lightweight Markdown notes to multi-gigabyte media attachments—directly with your own **Google Drive** (including 2 TB / 5 TB / 20 TB Google One storage plans) across **Windows, macOS, Linux, iOS, and Android**, with **switchable Post-Quantum Hybrid Encryption (`ML-KEM-1024 + X25519 + AES-256-GCM`)**, **Classic E2EE (`AES-256-GCM`)**, or **Plaintext** storage.
 
 ### Key Features
 
-- **Cross-Platform Mobile & Desktop (`isDesktopOnly: false`)**: Runs natively on Windows, macOS, Linux, iOS, and Android using Obsidian's built-in `requestUrl`, standard WebCrypto APIs, and pure-JavaScript audited `@noble` post-quantum cryptography—zero top-level Node/Electron dependencies, zero WASM, and zero `fetch()` calls.
+- **Cross-Platform Mobile & Desktop (`isDesktopOnly: false`, `minAppVersion: 1.14.0`)**: Runs natively on Windows, macOS, Linux, iOS, and Android using Obsidian's built-in `requestUrl`, pure `DataAdapter` chunked file I/O, Obsidian 1.14 declarative settings search (`PluginSettingTab#getSettingDefinitions()`), standard WebCrypto APIs (`window.crypto`), and pure-JavaScript audited `@noble` post-quantum cryptography—zero top-level Node/Electron dependencies, zero WASM, and zero `fetch()` calls.
 - **3 Switchable Storage Modes (Post-Quantum Hybrid ↔ Classic E2EE ↔ Plaintext)**:
   - **Post-Quantum Hybrid (`pqc`, `OGDV2`, default)**: Zero-knowledge `ML-KEM-1024` (NIST FIPS 203) + `X25519` hybrid KEM per file, combined via `HKDF-SHA-384` into per-file `AES-256-GCM` STREAM frames (`256 KiB`-aligned). Your vault's post-quantum secret keyring (`.ogd-keyring.json`) is wrapped locally with **Argon2id** (`m=19456 KiB, t=2, p=1`) + `AES-256-GCM` AAD bound to your public keys, and supports **zero-upload passphrase rotation** (re-wraps only `.ogd-keyring.json` without re-uploading any notes or attachments!).
   - **Classic End-to-End Encrypted (`e2ee`, `OGDV1`)**: Zero-knowledge `OGDV1` STREAM encryption derived locally via PBKDF2-HMAC-SHA256 (`210,000` iterations) + per-file HKDF-SHA256 keys.
@@ -21,12 +21,12 @@
   - **Deterministic Resumable E2EE**: Persists resumable upload session state (`fileSalt` + `ivPrefix`) so an interrupted multi-gigabyte encrypted upload resumes cleanly without restarting from byte 0.
   - **Network-Drop Exponential Backoff Retry**: Automatically retries transient network drops, timeouts, and `HTTP 429/5xx` responses with exponential backoff and upload offset resynchronization.
   - **0-Byte Cloud & Local Rename / Move Tracking**: Tracks Obsidian rename events and matches unchanged file hashes (including moves done while Obsidian was closed) to execute remote metadata moves (`moveRemoteFile`) and local renames with **zero bytes re-uploaded or re-downloaded**.
-  - **Low-Memory Desktop Streaming & Mobile Safety Guard**: Streams chunks directly from disk on desktop and skips oversized files on mobile using a configurable `Mobile max file size (MB)` threshold (default `150 MB`, `0` = unlimited).
+  - **Pure `DataAdapter` Cross-Platform Chunked I/O & Mobile Safety Guard**: Performs staged streaming writes via `DataAdapter#appendBinary` and bounded single-active-file slice caching across desktop and mobile without direct Node `fs` calls, while skipping oversized files on mobile using a configurable `Mobile max file size (MB)` threshold (default `150 MB`, `0` = unlimited).
 - **Conflict-Safe Multi-Device Offline & Online Sync**:
   - Designed for both **4+ offline devices** and **simultaneous online edits**: uses three-way reconciliation (**Local vs. Local Sync Index vs. Google Drive**) paired with **ETag (`If-Match`) + revision CAS pre-flight guards** so concurrent online overwrites (`HTTP 412` / revision mismatch) automatically pivot into conflict preservation with zero silent overwrites.
   - Default **`keep-both`** conflict resolution preserves local edits as `<name>.conflict-<deviceId>-<timestamp>.<ext>` and syncs the copy to Google Drive so every device sees both versions with **zero data loss**. Also supports `newer-wins`, `local-wins`, and `remote-wins`.
 - **Privacy & Safety Defaults**:
-  - `.obsidian/plugins/encrypted-drive-sync/**` (OAuth tokens, client secret, saved passphrase), `.git/**`, `.ogd-keyring.json`, `*.ogdtmp`, and `*.ogdpart` are **unconditionally excluded** from user-file sync.
+  - `<configDir>/plugins/encrypted-drive-sync/**` (respecting custom `Vault#configDir`, e.g. `.obsidian/plugins/encrypted-drive-sync/**` containing OAuth tokens, client secret, and saved passphrase), `.git/**`, `.ogd-keyring.json`, `*.ogdtmp`, and `*.ogdpart` are **unconditionally excluded** from user-file sync.
   - Remote key-check verification (`PassphraseMismatchError`) stops immediately before modifying any local or remote file if a wrong passphrase is entered on a new device.
 
 ---
@@ -139,13 +139,22 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 
 ---
 
+### Network & External Services Disclosure
+
+- **Google OAuth 2.0 (`https://oauth2.googleapis.com`)**: Used solely for authorization URL generation, PKCE / Device Code token exchange, and OAuth refresh token renewal with your own Google Cloud OAuth Client ID.
+- **Google Drive API v3 (`https://www.googleapis.com/drive/v3` and `https://www.googleapis.com/upload/drive/v3`)**: Used via Obsidian's `requestUrl` for listing vault files/folders, atomic metadata moves/renames, `256 KiB`-aligned resumable chunked uploads (`HTTP 308`), and byte-range chunked downloads.
+- **Desktop Loopback OAuth Redirect (`http://127.0.0.1:<ephemeral-port>/callback`)**: On desktop (`Platform.isDesktop`) when **Desktop browser loopback (PKCE)** is selected, clicking **Sign in** starts a temporary local HTTP listener bound strictly to `127.0.0.1` on an OS-assigned ephemeral port solely to capture Google's OAuth 2.0 redirect code from your local browser, and shuts down immediately after receiving the callback (or timing out). Mobile devices never bind a local port and instead use Google's OAuth Device Code flow or manual PKCE callback paste (`http://127.0.0.1:53682/callback` / `obsidian://encrypted-drive-sync-auth`).
+- **Zero Third-Party Servers or Telemetry**: No developer servers, relays, accounts, analytics, or telemetry exist anywhere in this plugin.
+
+---
+
 ## 中文说明
 
-**Encrypted Drive Sync** 是一款跨平台 Obsidian 同步插件，支持将你的笔记与大体积附件（PDF、视频、音频、归档包等）直接同步到你自己的 **Google Drive**（充分利用 2TB / 5TB / 20TB Google One 网盘空间），全面支持 **Windows、macOS、Linux、iOS 和 Android**，支持 **后量子混合端到端加密（`ML-KEM-1024 + X25519 + AES-256-GCM`）**、**经典端到端加密（`AES-256-GCM`）** 与 **明文模式** 自由切换。
+**Encrypted Drive Sync**（`v1.0.2`，需 Obsidian `1.14.0+`）是一款跨平台 Obsidian 同步插件，支持将你的笔记与大体积附件（PDF、视频、音频、归档包等）直接同步到你自己的 **Google Drive**（充分利用 2TB / 5TB / 20TB Google One 网盘空间），全面支持 **Windows、macOS、Linux、iOS 和 Android**，支持 **后量子混合端到端加密（`ML-KEM-1024 + X25519 + AES-256-GCM`）**、**经典端到端加密（`AES-256-GCM`）** 与 **明文模式** 自由切换。
 
 ### 核心特性
 
-- **全平台兼容（`isDesktopOnly: false`）**：支持 Windows、macOS、Linux、iOS、Android。全链路使用 Obsidian 原生 `requestUrl`、标准 WebCrypto API 与纯 JS 审计后量子密码库 `@noble`，零顶层 Node/Electron 依赖，零 WASM，零 `fetch()` 调用。
+- **全平台兼容（`isDesktopOnly: false`，`minAppVersion: 1.14.0`）**：支持 Windows、macOS、Linux、iOS、Android。全链路使用 Obsidian 原生 `requestUrl`、纯 `DataAdapter` 跨平台分块文件读写、Obsidian 1.14 声明式设置搜索接口（`PluginSettingTab#getSettingDefinitions()`）、标准 WebCrypto API（`window.crypto`）与纯 JS 审计后量子密码库 `@noble`，零顶层 Node/Electron 依赖，零 WASM，零 `fetch()` 调用。
 - **3 种存储模式自由切换（后量子混合 ↔ 经典 E2EE ↔ 明文）**：
   - **后量子混合加密（`pqc` / `OGDV2`，默认推荐）**：采用 **ML-KEM-1024（NIST FIPS 203）+ X25519** 每文件独立混合密钥封装，经 **HKDF-SHA-384** 派生文件级 `AES-256-GCM` 分块密钥（严格 `256 KiB` 对齐），抵御“先窃取、未来量子破解”。云端密钥环 `.ogd-keyring.json` 采用抗内存破解的 **Argon2id** 保护，并支持**零上传口令轮换**（改密码只重包 `.ogd-keyring.json`，无需重传任何笔记与大附件）。
   - **经典端到端加密（`e2ee` / `OGDV1`）**：采用 `OGDV1` 分块流式认证加密，本地通过 PBKDF2-HMAC-SHA256（`210,000` 次迭代）+ 每文件独立 HKDF-SHA256 密钥派生，向后完全兼容。
@@ -156,12 +165,12 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
   - **加密断点续传确定性**：持久化保存断点会话中的 `fileSalt` 与 `ivPrefix`，大文件加密上传中途断网后，下次同步可从断点继续，无需重新上传。
   - **断网异常指数退避重试**：遇到短暂断网、超时或 `HTTP 429/5xx` 限流波动时自动指数退避重试，并在分块上传中自动重新对齐服务端偏移量。
   - **零流量云端与本地重命名/移动追踪**：结合 Obsidian 重命名事件记录与内容哈希匹配（连同 Obsidian 关闭期间在文件管理器里的移动也能识别），重命名或移动数 GB 大附件时直接调用云端元数据移动与本地重命名，**0 字节重复上传/下载**。
-  - **桌面低内存流式读写 + 移动端防爆内存保护**：桌面端按块流式读写本地文件；移动端可配置 **Mobile max file size (MB)**（默认 `150 MB`，设为 `0` 表示不限制），自动跳过超大附件，避免手机闪退。
+  - **纯 `DataAdapter` 跨平台分块流式读写 + 移动端防爆内存保护**：桌面端与移动端统一基于 Obsidian `DataAdapter#appendBinary` 分段追加写入与单活跃文件分片缓存（零 Node `fs` 直接调用）；移动端可配置 **Mobile max file size (MB)**（默认 `150 MB`，设为 `0` 表示不限制），自动跳过超大附件，避免手机闪退。
 - **离线 + 同时在线双场景冲突安全同步**：
   - 采用 **本地文件 / 本地同步索引 / Google Drive 云端** 三方比对，并结合 **ETag（`If-Match`）与版本 CAS 前置校验**：即便多台设备**同时在线**修改同一篇笔记触发 `HTTP 412` 并发冲突，也会自动转入冲突保留流程，绝不静默覆盖。
   - 默认冲突策略为 **`keep-both`（保留双版本）**：当多台设备编辑同一篇笔记时，自动将本地版本另存为 `<文件名>.conflict-<设备ID>-<时间戳>.<扩展名>` 并同步到云端，确保所有设备都能看到两个版本，**绝不丢数据**。同时支持 `newer-wins`、`local-wins`、`remote-wins`。
 - **内置安全防线**：
-  - 插件自身配置目录 `.obsidian/plugins/encrypted-drive-sync/**`（包含 OAuth 凭证、密钥、本地记住的口令）、`.git/**`、`.ogd-keyring.json`、`*.ogdtmp` 与 `*.ogdpart` 会被**强制排除**，绝不作为普通笔记同步。
+  - 插件自身配置目录 `<configDir>/plugins/encrypted-drive-sync/**`（自动适配自定义 `Vault#configDir`，默认 `.obsidian/plugins/encrypted-drive-sync/**`，包含 OAuth 凭证、密钥、本地记住的口令）、`.git/**`、`.ogd-keyring.json`、`*.ogdtmp` 与 `*.ogdpart` 会被**强制排除**，绝不作为普通笔记同步。
   - 新设备输入错误加密口令时，校验云端 `keyCheck` 失败会立即抛出 `PassphraseMismatchError` 并中止，绝不覆盖或损坏任何文件。
 
 ---
@@ -243,3 +252,12 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 3. 将 `main.js`、`manifest.json`、`styles.css` 三个文件放入该目录。
 4. 重启 Obsidian 或刷新第三方插件列表，启用 **Encrypted Drive Sync**。
 5. 在 4 台设备上填写你的 Google OAuth 凭据，保持 **Remote root folder（云端根目录名）**、**Storage mode（存储模式）** 以及（E2EE 模式下的）**加密口令** 一致，即可开始跨设备同步。
+
+---
+
+### 网络与外部服务说明
+
+- **Google OAuth 2.0（`https://oauth2.googleapis.com`）**：仅用于使用你自己的 Google Cloud OAuth Client ID 发起授权、PKCE / 设备码令牌交换以及刷新访问令牌。
+- **Google Drive API v3（`https://www.googleapis.com/drive/v3` 与 `https://www.googleapis.com/upload/drive/v3`）**：通过 Obsidian `requestUrl` 访问网盘目录树、执行云端元数据移动/重命名、`256 KiB` 对齐的分块断点续传上传（`HTTP 308`）以及分块 `Range` 下载。
+- **桌面端本地回环 OAuth 回调（`http://127.0.0.1:<ephemeral-port>/callback`）**：桌面端（`Platform.isDesktop`）选择 **Desktop browser loopback (PKCE)** 点击登录时，仅在登录期间于本地 `127.0.0.1` 随机临时端口启动一次性回环 HTTP 监听以接收浏览器 OAuth 回调码，收到回调或超时后立即关闭；移动端从不监听本地端口，而是采用 Google 设备码模式或手动粘贴 PKCE 回调链接。
+- **零第三方服务器与零遥测**：本插件不包含任何第三方中转服务器、账号体系、统计或遥测代码。

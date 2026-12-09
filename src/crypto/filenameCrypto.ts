@@ -12,9 +12,9 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder("utf-8", { fatal: true });
 
 function getSubtleCrypto(): SubtleCrypto {
-  const subtle = globalThis.crypto?.subtle;
+  const subtle = window.crypto?.subtle;
   if (!subtle) {
-    throw new Error("WebCrypto API (globalThis.crypto.subtle) is unavailable.");
+    throw new Error("WebCrypto API (window.crypto.subtle) is unavailable.");
   }
   return subtle;
 }

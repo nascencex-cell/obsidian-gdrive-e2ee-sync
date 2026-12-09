@@ -98,13 +98,8 @@ export class DeviceCodeAuthModal extends Modal {
 			text: this.prompt.userCode,
 		});
 		const copyBtn = codeBox.createEl("button", { text: "Copy code" });
-		copyBtn.addEventListener("click", async () => {
-			try {
-				await navigator.clipboard.writeText(this.prompt.userCode);
-				new Notice("Verification code copied to clipboard.");
-			} catch {
-				new Notice("Could not access clipboard. Copy the code manually.");
-			}
+		copyBtn.addEventListener("click", () => {
+			void this.copyUserCode();
 		});
 
 		const linkRow = contentEl.createDiv({ cls: "gdrive-e2ee-callout" });
@@ -144,6 +139,15 @@ export class DeviceCodeAuthModal extends Modal {
 
 	markCompleted(): void {
 		this.completed = true;
+	}
+
+	private async copyUserCode(): Promise<void> {
+		try {
+			await navigator.clipboard.writeText(this.prompt.userCode);
+			new Notice("Verification code copied to clipboard.");
+		} catch {
+			new Notice("Could not access clipboard. Copy the code manually.");
+		}
 	}
 
 	private triggerCancel(): void {
@@ -194,13 +198,8 @@ export class ManualAuthCodeModal extends Modal {
 			.setName("Authorization link")
 			.setDesc("Open or copy the Google OAuth URL if your browser did not open automatically.")
 			.addButton((btn) =>
-				btn.setButtonText("Copy sign-in URL").onClick(async () => {
-					try {
-						await navigator.clipboard.writeText(this.authUrl);
-						new Notice("Sign-in URL copied to clipboard.");
-					} catch {
-						new Notice("Could not copy URL to clipboard.");
-					}
+				btn.setButtonText("Copy sign-in URL").onClick(() => {
+					void this.copyAuthUrl();
 				})
 			)
 			.addButton((btn) =>
@@ -235,13 +234,24 @@ export class ManualAuthCodeModal extends Modal {
 				btn
 					.setButtonText("Complete sign-in")
 					.setCta()
-					.onClick(() => this.handleSubmit())
+					.onClick(() => {
+						this.handleSubmit();
+					})
 			)
 			.addButton((btn) =>
 				btn.setButtonText("Cancel").onClick(() => {
 					this.close();
 				})
 			);
+	}
+
+	private async copyAuthUrl(): Promise<void> {
+		try {
+			await navigator.clipboard.writeText(this.authUrl);
+			new Notice("Sign-in URL copied to clipboard.");
+		} catch {
+			new Notice("Could not copy URL to clipboard.");
+		}
 	}
 
 	markCompletedAndClose(): void {
@@ -367,7 +377,9 @@ export class PassphrasePromptModal extends Modal {
 				btn
 					.setButtonText(this.options.submitLabel ?? "Unlock")
 					.setCta()
-					.onClick(() => this.handleSubmit())
+					.onClick(() => {
+						this.handleSubmit();
+					})
 			)
 			.addButton((btn) =>
 				btn.setButtonText("Cancel").onClick(() => {
@@ -500,8 +512,10 @@ export class ConfirmModeMigrationModal extends Modal {
 			.addButton((btn) =>
 				btn
 					.setButtonText("Start migration")
-					.setWarning()
-					.onClick(() => this.handleConfirm())
+					.setDestructive()
+					.onClick(() => {
+						this.handleConfirm();
+					})
 			)
 			.addButton((btn) =>
 				btn.setButtonText("Cancel").onClick(() => {
@@ -734,7 +748,9 @@ export class RotatePassphraseModal extends Modal {
 				btn
 					.setButtonText("Rotate passphrase")
 					.setCta()
-					.onClick(() => this.handleConfirm())
+					.onClick(() => {
+						this.handleConfirm();
+					})
 			)
 			.addButton((btn) =>
 				btn.setButtonText("Cancel").onClick(() => {
@@ -879,7 +895,9 @@ export class SyncSummaryModal extends Modal {
 			btn
 				.setButtonText("Close")
 				.setCta()
-				.onClick(() => this.close())
+				.onClick(() => {
+					this.close();
+				})
 		);
 	}
 

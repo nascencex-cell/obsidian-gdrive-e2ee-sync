@@ -18,6 +18,7 @@ import {
 	PluginSettings,
 	SyncProgressEvent,
 	SyncRunSummary,
+	buildDefaultExcludePatterns,
 } from "./types";
 import { ObsidianChunkFileAdapter } from "./storage/fileChunkIO";
 import { ObsidianHttpClient } from "./gdrive/httpClient";
@@ -63,7 +64,7 @@ const PROTOCOL_AUTH_ACTION = "encrypted-drive-sync-auth";
 
 function generateDeviceId(): string {
 	const bytes = new Uint8Array(4);
-	globalThis.crypto.getRandomValues(bytes);
+	window.crypto.getRandomValues(bytes);
 	let hex = "";
 	for (const b of bytes) {
 		hex += b.toString(16).padStart(2, "0");
@@ -122,6 +123,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 
 	private ribbonIconEl: HTMLElement | null = null;
 	private statusBarEl: HTMLElement | null = null;
+	private settingTab: DriveE2EESyncSettingTab | null = null;
 	private autoSyncIntervalId: number | null = null;
 	private modifyDebounceTimer: number | null = null;
 	private vaultReady = false;
@@ -161,7 +163,10 @@ export default class DriveE2EESyncPlugin extends Plugin {
 				await this.savePluginData();
 			},
 			getPassphrase: () => this.sessionPassphrase,
-			onProgress: (ev: SyncProgressEvent) => this.handleSyncProgress(ev),
+			getConfigDir: () => this.app.vault.configDir,
+			onProgress: (ev: SyncProgressEvent) => {
+				this.handleSyncProgress(ev);
+			},
 		});
 
 		this.ribbonIconEl = this.addRibbonIcon(
@@ -188,7 +193,8 @@ export default class DriveE2EESyncPlugin extends Plugin {
 			this.setStatusBar("Drive sync: idle");
 		}
 
-		this.addSettingTab(new DriveE2EESyncSettingTab(this.app, this));
+		this.settingTab = new DriveE2EESyncSettingTab(this.app, this);
+		this.addSettingTab(this.settingTab);
 
 		this.registerCommands();
 
@@ -201,13 +207,19 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		});
 
 		this.registerEvent(
-			this.app.vault.on("create", (file) => this.scheduleDebouncedSync(file.path))
+			this.app.vault.on("create", (file) => {
+				this.scheduleDebouncedSync(file.path);
+			})
 		);
 		this.registerEvent(
-			this.app.vault.on("modify", (file) => this.scheduleDebouncedSync(file.path))
+			this.app.vault.on("modify", (file) => {
+				this.scheduleDebouncedSync(file.path);
+			})
 		);
 		this.registerEvent(
-			this.app.vault.on("delete", (file) => this.scheduleDebouncedSync(file.path))
+			this.app.vault.on("delete", (file) => {
+				this.scheduleDebouncedSync(file.path);
+			})
 		);
 		this.registerEvent(
 			this.app.vault.on("rename", (file, oldPath) => {
@@ -216,8 +228,16 @@ export default class DriveE2EESyncPlugin extends Plugin {
 					!this.engine.isSyncing() &&
 					oldPath &&
 					file.path &&
-					!isPathExcluded(oldPath, this.settings.excludePatterns, PLUGIN_ID) &&
-					!isPathExcluded(file.path, this.settings.excludePatterns, PLUGIN_ID)
+					!isPathExcluded(
+						oldPath,
+						this.settings.excludePatterns,
+						this.app.vault.configDir
+					) &&
+					!isPathExcluded(
+						file.path,
+						this.settings.excludePatterns,
+						this.app.vault.configDir
+					)
 				) {
 					this.stateStore.recordLocalRename(oldPath, file.path);
 					void this.savePluginData();
@@ -248,6 +268,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 			this.activeAuthAbortController = null;
 		}
 		this.clearPendingPkce(false);
+		this.settingTab = null;
 		this.sessionPassphrase = null;
 	}
 
@@ -263,15 +284,8 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		this.addCommand({
 			id: "toggle-auto-sync",
 			name: "Toggle automatic sync",
-			callback: async () => {
-				this.settings.autoSyncEnabled = !this.settings.autoSyncEnabled;
-				await this.saveSettings();
-				this.reconfigureAutoSync();
-				new Notice(
-					this.settings.autoSyncEnabled
-						? "Automatic Google Drive sync enabled."
-						: "Automatic Google Drive sync disabled."
-				);
+			callback: () => {
+				void this.toggleAutoSync();
 			},
 		});
 
@@ -320,6 +334,18 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		});
 	}
 
+	private async toggleAutoSync(): Promise<void> {
+		this.settings.autoSyncEnabled = !this.settings.autoSyncEnabled;
+		await this.saveSettings();
+		this.reconfigureAutoSync();
+		this.settingTab?.update();
+		new Notice(
+			this.settings.autoSyncEnabled
+				? "Automatic Google Drive sync enabled."
+				: "Automatic Google Drive sync disabled."
+		);
+	}
+
 	private async loadPluginData(): Promise<void> {
 		const raw = (await this.loadData()) as Partial<PersistedPluginData> | null;
 		const loadedSettings: Partial<PluginSettings> =
@@ -332,7 +358,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 			...loadedSettings,
 			excludePatterns: Array.isArray(loadedSettings.excludePatterns)
 				? [...loadedSettings.excludePatterns]
-				: [...DEFAULT_SETTINGS.excludePatterns],
+				: buildDefaultExcludePatterns(this.app.vault.configDir),
 		};
 
 		if (
@@ -448,7 +474,11 @@ export default class DriveE2EESyncPlugin extends Plugin {
 			!vaultPath ||
 			vaultPath.endsWith(".ogdtmp") ||
 			vaultPath.endsWith(".ogdpart") ||
-			isPathExcluded(vaultPath, this.settings.excludePatterns, PLUGIN_ID)
+			isPathExcluded(
+				vaultPath,
+				this.settings.excludePatterns,
+				this.app.vault.configDir
+			)
 		) {
 			return;
 		}
@@ -543,8 +573,12 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		return new Promise((resolve) => {
 			new PassphrasePromptModal(this.app, {
 				defaultRemember: this.settings.rememberPassphrase,
-				onSubmit: (result) => resolve(result),
-				onCancel: () => resolve(null),
+				onSubmit: (result) => {
+					resolve(result);
+				},
+				onCancel: () => {
+					resolve(null);
+				},
 			}).open();
 		});
 	}
@@ -596,6 +630,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		try {
 			const summary = await this.engine.runSync(abortController.signal);
 			this.lastSummary = summary;
+			this.settingTab?.update();
 			this.setStatusBar(`Drive sync: synced ${formatTimeHHMM(summary.finishedAt)}`);
 
 			const hasIssues =
@@ -674,7 +709,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		this.clearPendingPkce(false);
 
 		let method: OAuthMethod = this.settings.oauthMethod;
-		if (method === "pkce-loopback" && Platform.isMobileApp) {
+		if (method === "pkce-loopback" && (!Platform.isDesktop || Platform.isMobileApp)) {
 			method = "pkce-manual";
 		}
 
@@ -691,6 +726,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 				});
 				this.settings.tokens = tokens;
 				await this.savePluginData();
+				this.settingTab?.update();
 				new Notice("Signed in to Google Drive.");
 				return true;
 			}
@@ -768,6 +804,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 				modal.close();
 				this.settings.tokens = tokens;
 				await this.savePluginData();
+				this.settingTab?.update();
 				new Notice("Signed in to Google Drive.");
 				return true;
 			} catch (err) {
@@ -808,6 +845,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 			this.settings.tokens = tokens;
 			this.pendingPkceAuth = null;
 			await this.savePluginData();
+			this.settingTab?.update();
 			new Notice("Signed in to Google Drive.");
 			return true;
 		} catch (err) {
@@ -860,6 +898,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		this.clearPendingPkce(false);
 		this.settings.tokens = null;
 		await this.savePluginData();
+		this.settingTab?.update();
 		this.setStatusBar("Drive sync: signed out");
 		new Notice("Signed out of Google Drive.");
 	}
@@ -1042,6 +1081,7 @@ export default class DriveE2EESyncPlugin extends Plugin {
 				targetEncryptFilenames
 			);
 			this.lastSummary = summary;
+			this.settingTab?.update();
 			this.setStatusBar(`Drive sync: synced ${formatTimeHHMM(summary.finishedAt)}`);
 			progressNotice.hide();
 			new Notice("Encryption mode migration completed.");

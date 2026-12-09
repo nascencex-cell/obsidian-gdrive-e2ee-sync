@@ -209,7 +209,7 @@ function computeRetryDelayMs(attempt: number, res: HttpResponse): number {
 }
 
 async function defaultSleep(ms: number): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, ms));
+  await new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 }
 
 /**
@@ -282,10 +282,10 @@ export class GoogleDriveClient implements DriveBackend {
     }
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
         reject(createAbortError());
       };
-      const timer = setTimeout(() => {
+      const timer = window.setTimeout(() => {
         signal?.removeEventListener("abort", onAbort);
         resolve();
       }, ms);

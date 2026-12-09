@@ -1,4 +1,12 @@
-import { PLUGIN_ID, PQC_KEYRING_FILENAME } from "../types";
+import {
+  DEFAULT_EXCLUDE_PATTERNS,
+  LEGACY_PLUGIN_ID,
+  PLUGIN_ID,
+  PQC_KEYRING_FILENAME,
+  buildDefaultExcludePatterns,
+} from "../types";
+
+export { DEFAULT_EXCLUDE_PATTERNS, buildDefaultExcludePatterns };
 
 /**
  * Normalizes any vault-relative path to use forward slashes with no leading or
@@ -98,19 +106,48 @@ function globToRegExp(rawPattern: string): RegExp | null {
   return new RegExp(`(?:^|/)${regexStr}$`);
 }
 
+function isSelfOrLegacyPluginPath(
+  normPath: string,
+  normConfigDir: string
+): boolean {
+  if (normConfigDir) {
+    for (const id of [PLUGIN_ID, LEGACY_PLUGIN_ID]) {
+      const prefix = `${normConfigDir}/plugins/${id}`;
+      if (normPath === prefix || normPath.startsWith(`${prefix}/`)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  const segments = normPath.split("/");
+  if (
+    segments.length >= 3 &&
+    segments[0].startsWith(".") &&
+    segments[0].length > 1 &&
+    segments[1] === "plugins" &&
+    (segments[2] === PLUGIN_ID || segments[2] === LEGACY_PLUGIN_ID)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 /**
  * Determines whether a vault-relative path must be excluded from sync.
- * Unconditionally excludes `.obsidian/plugins/<pluginId>/**`, `.git/**`,
+ * Unconditionally excludes this plugin's own folder and legacy plugin folder
+ * inside the vault configuration directory (`Vault#configDir`), `.git/**`,
  * `.ogd-keyring.json` (at vault root or any subfolder), and staging/partial
  * files ending with `.ogdtmp` or `.ogdpart`, in addition to any
  * user-configured glob patterns (`*`, `**`, `?`).
  */
 export function isPathExcluded(
-  vaultPath: string,
-  excludePatterns: string[],
-  pluginId: string = PLUGIN_ID
+  rawPath: string,
+  userPatterns: readonly string[],
+  configDir?: string
 ): boolean {
-  const norm = normalizeVaultPath(vaultPath);
+  const norm = normalizeVaultPath(rawPath);
   if (!norm) {
     return true;
   }
@@ -124,9 +161,11 @@ export function isPathExcluded(
     return true;
   }
 
-  const safePluginId = normalizeVaultPath(pluginId || PLUGIN_ID);
-  const selfPluginPrefix = `.obsidian/plugins/${safePluginId}`;
-  if (norm === selfPluginPrefix || norm.startsWith(`${selfPluginPrefix}/`)) {
+  const normConfigDir =
+    configDir && configDir !== PLUGIN_ID && configDir !== LEGACY_PLUGIN_ID
+      ? normalizeVaultPath(configDir)
+      : "";
+  if (isSelfOrLegacyPluginPath(norm, normConfigDir)) {
     return true;
   }
 
@@ -134,7 +173,7 @@ export function isPathExcluded(
     return true;
   }
 
-  for (const rawPattern of excludePatterns) {
+  for (const rawPattern of userPatterns) {
     const regex = globToRegExp(rawPattern);
     if (regex && regex.test(norm)) {
       return true;

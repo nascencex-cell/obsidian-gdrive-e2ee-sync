@@ -91,9 +91,9 @@ function createPassphraseMismatchError(message: string): PassphraseMismatchError
 }
 
 function getWebCrypto(): Crypto {
-  const cryptoObj = globalThis.crypto;
+  const cryptoObj = window.crypto;
   if (!cryptoObj || !cryptoObj.subtle) {
-    throw new Error("WebCrypto API (globalThis.crypto.subtle) is unavailable.");
+    throw new Error("WebCrypto API (window.crypto.subtle) is unavailable.");
   }
   return cryptoObj;
 }

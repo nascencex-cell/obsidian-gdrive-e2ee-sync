@@ -1,20 +1,24 @@
 {
   "name": "obsidian-gdrive-e2ee-sync",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Sync vault notes and large attachments with Google Drive using optional end-to-end encryption and resumable chunked transfers.",
   "main": "main.js",
   "license": "MIT",
   "scripts": {
     "build": "node esbuild.config.mjs production",
     "dev": "node esbuild.config.mjs",
+    "lint": "eslint src/",
     "typecheck": "tsc -noEmit -skipLibCheck",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
     "esbuild": "^0.25.0",
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "obsidian": "latest",
     "typescript": "^5.8.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^3.1.0"
   },
   "dependencies": {

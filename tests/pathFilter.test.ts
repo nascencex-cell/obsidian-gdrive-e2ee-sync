@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, PLUGIN_ID, PQC_KEYRING_FILENAME } from "../src/types";
+import {
+  DEFAULT_EXCLUDE_PATTERNS,
+  DEFAULT_SETTINGS,
+  LEGACY_PLUGIN_ID,
+  PLUGIN_ID,
+  PQC_KEYRING_FILENAME,
+  buildDefaultExcludePatterns,
+} from "../src/types";
 import {
   buildConflictPath,
   isPathExcluded,
@@ -18,37 +25,116 @@ describe("normalizeVaultPath", () => {
   });
 
   it("preserves CJK characters and spaces inside names", () => {
-    expect(normalizeVaultPath("Dario_Amodei_视频策划案\\子目录\\我的 笔记.md")).toBe(
-      "Dario_Amodei_视频策划案/子目录/我的 笔记.md"
+    expect(
+      normalizeVaultPath("Dario_Amodei_视频策划案\\子目录\\我的 笔记.md")
+    ).toBe("Dario_Amodei_视频策划案/子目录/我的 笔记.md");
+  });
+});
+
+describe("buildDefaultExcludePatterns", () => {
+  it("keeps DEFAULT_EXCLUDE_PATTERNS and DEFAULT_SETTINGS free of hardcoded .obsidian paths", () => {
+    for (const pattern of DEFAULT_EXCLUDE_PATTERNS) {
+      expect(pattern).not.toContain(".obsidian");
+    }
+    for (const pattern of DEFAULT_SETTINGS.excludePatterns) {
+      expect(pattern).not.toContain(".obsidian");
+    }
+    expect(DEFAULT_EXCLUDE_PATTERNS).toEqual(
+      expect.arrayContaining([
+        ".ogd-keyring.json",
+        "*.ogdtmp",
+        "*.ogdpart",
+        ".git/**",
+      ])
     );
+  });
+
+  it("builds configDir-aware patterns for default and custom Vault#configDir values", () => {
+    const std = buildDefaultExcludePatterns(".obsidian");
+    expect(std).toContain(".obsidian/workspace*.json");
+    expect(std).toContain(".obsidian/plugins/obsidian-local-rest-api/**");
+    expect(std).toContain(".ogd-keyring.json");
+    expect(std).toContain("*.ogdtmp");
+    expect(std).toContain("*.ogdpart");
+    expect(std).toContain(".git/**");
+
+    const custom = buildDefaultExcludePatterns("/.custom-vault-config/");
+    expect(custom[0]).toBe(".custom-vault-config/workspace*.json");
+    expect(custom[1]).toBe(
+      ".custom-vault-config/plugins/obsidian-local-rest-api/**"
+    );
+    expect(custom.some((p) => p.includes(".obsidian"))).toBe(false);
   });
 });
 
 describe("isPathExcluded", () => {
-  it("unconditionally excludes own plugin folder even when excludePatterns is empty", () => {
+  it("unconditionally excludes own and legacy plugin folders with default or omitted configDir", () => {
+    for (const dirName of [PLUGIN_ID, LEGACY_PLUGIN_ID]) {
+      expect(
+        isPathExcluded(`.obsidian/plugins/${dirName}/data.json`, [], ".obsidian")
+      ).toBe(true);
+      expect(
+        isPathExcluded(`.obsidian/plugins/${dirName}/main.js`, [], ".obsidian")
+      ).toBe(true);
+      expect(
+        isPathExcluded(
+          `.obsidian/plugins/${dirName}/nested/cache.bin`,
+          [],
+          ".obsidian"
+        )
+      ).toBe(true);
+      expect(
+        isPathExcluded(`.obsidian/plugins/${dirName}`, [], ".obsidian")
+      ).toBe(true);
+      // Also works when configDir is omitted
+      expect(
+        isPathExcluded(`.obsidian/plugins/${dirName}/data.json`, [])
+      ).toBe(true);
+    }
+
     expect(
-      isPathExcluded(`.obsidian/plugins/${PLUGIN_ID}/data.json`, [])
-    ).toBe(true);
-    expect(
-      isPathExcluded(`.obsidian/plugins/${PLUGIN_ID}/main.js`, [])
-    ).toBe(true);
-    expect(
-      isPathExcluded(`.obsidian/plugins/${PLUGIN_ID}/nested/cache.bin`, [])
-    ).toBe(true);
-    expect(
-      isPathExcluded(`.obsidian/plugins/${PLUGIN_ID}`, [])
-    ).toBe(true);
+      isPathExcluded(".obsidian/plugins/other-plugin/data.json", [], ".obsidian")
+    ).toBe(false);
     expect(
       isPathExcluded(".obsidian/plugins/other-plugin/data.json", [])
     ).toBe(false);
   });
 
-  it("supports custom pluginId override for unconditional self-exclusion", () => {
+  it("supports custom Vault#configDir for unconditional self and legacy plugin exclusion", () => {
     expect(
-      isPathExcluded(".obsidian/plugins/custom-sync/data.json", [], "custom-sync")
+      isPathExcluded(
+        ".my-config/plugins/encrypted-drive-sync/data.json",
+        [],
+        ".my-config"
+      )
     ).toBe(true);
     expect(
-      isPathExcluded(`.obsidian/plugins/${PLUGIN_ID}/data.json`, [], "custom-sync")
+      isPathExcluded(
+        ".my-config/plugins/gdrive-e2ee-sync/data.json",
+        [],
+        ".my-config"
+      )
+    ).toBe(true);
+    expect(
+      isPathExcluded(
+        "vault-cfg/plugins/encrypted-drive-sync/main.js",
+        [],
+        "vault-cfg"
+      )
+    ).toBe(true);
+    expect(
+      isPathExcluded(
+        ".obsidian/plugins/encrypted-drive-sync/data.json",
+        [],
+        ".my-config"
+      )
+    ).toBe(false);
+    expect(
+      isPathExcluded(
+        ".my-config/plugins/other-plugin/data.json",
+        [],
+        ".my-config"
+      )
     ).toBe(false);
   });
 
@@ -60,20 +146,55 @@ describe("isPathExcluded", () => {
     expect(isPathExcluded("notes/.git-notes.md", [])).toBe(false);
   });
 
-  it("matches DEFAULT_SETTINGS exclude patterns accurately", () => {
-    const patterns = DEFAULT_SETTINGS.excludePatterns;
-    expect(isPathExcluded(".obsidian/workspace.json", patterns)).toBe(true);
-    expect(isPathExcluded(".obsidian/workspace-mobile.json", patterns)).toBe(true);
-    expect(isPathExcluded(".obsidian/app.json", patterns)).toBe(false);
+  it("matches buildDefaultExcludePatterns accurately for standard and custom configDir", () => {
+    const patterns = buildDefaultExcludePatterns(".obsidian");
+    expect(isPathExcluded(".obsidian/workspace.json", patterns, ".obsidian")).toBe(
+      true
+    );
     expect(
-      isPathExcluded(".obsidian/plugins/obsidian-local-rest-api/data.json", patterns)
+      isPathExcluded(".obsidian/workspace-mobile.json", patterns, ".obsidian")
     ).toBe(true);
-    expect(isPathExcluded(".trash/old-note.md", patterns)).toBe(true);
-    expect(isPathExcluded(".trash/sub/deep/a.pdf", patterns)).toBe(true);
-    expect(isPathExcluded(".DS_Store", patterns)).toBe(true);
-    expect(isPathExcluded("notes/sub/.DS_Store", patterns)).toBe(true);
-    expect(isPathExcluded("attachments/Thumbs.db", patterns)).toBe(true);
-    expect(isPathExcluded("notes/meeting.md", patterns)).toBe(false);
+    expect(isPathExcluded(".obsidian/app.json", patterns, ".obsidian")).toBe(
+      false
+    );
+    expect(
+      isPathExcluded(
+        ".obsidian/plugins/obsidian-local-rest-api/data.json",
+        patterns,
+        ".obsidian"
+      )
+    ).toBe(true);
+    expect(isPathExcluded(".trash/old-note.md", patterns, ".obsidian")).toBe(
+      true
+    );
+    expect(
+      isPathExcluded(".trash/sub/deep/a.pdf", patterns, ".obsidian")
+    ).toBe(true);
+    expect(isPathExcluded(".DS_Store", patterns, ".obsidian")).toBe(true);
+    expect(isPathExcluded("notes/sub/.DS_Store", patterns, ".obsidian")).toBe(
+      true
+    );
+    expect(isPathExcluded("attachments/Thumbs.db", patterns, ".obsidian")).toBe(
+      true
+    );
+    expect(isPathExcluded("notes/meeting.md", patterns, ".obsidian")).toBe(
+      false
+    );
+
+    const customPatterns = buildDefaultExcludePatterns(".vault-cfg");
+    expect(
+      isPathExcluded(".vault-cfg/workspace.json", customPatterns, ".vault-cfg")
+    ).toBe(true);
+    expect(
+      isPathExcluded(
+        ".vault-cfg/plugins/obsidian-local-rest-api/data.json",
+        customPatterns,
+        ".vault-cfg"
+      )
+    ).toBe(true);
+    expect(
+      isPathExcluded(".vault-cfg/app.json", customPatterns, ".vault-cfg")
+    ).toBe(false);
   });
 
   it("handles *, **, ?, trailing slash, and comment/empty lines", () => {

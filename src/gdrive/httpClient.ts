@@ -91,8 +91,7 @@ export class ObsidianHttpClient implements HttpClient {
 
     let parsedJson: unknown = null;
     try {
-      const candidate = res.json;
-      parsedJson = candidate === undefined ? null : candidate;
+      parsedJson = text.length > 0 ? (JSON.parse(text) as unknown) : null;
     } catch {
       parsedJson = null;
     }

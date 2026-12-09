@@ -12,6 +12,10 @@ export const Platform = {
   isLinux: process.platform === "linux",
 };
 
+export function requireApiVersion(_version: string): boolean {
+  return true;
+}
+
 export function normalizePath(path: string): string {
   if (!path) {
     return "/";
@@ -57,9 +61,29 @@ export interface DataAdapter {
     data: ArrayBuffer,
     options?: DataWriteOptions
   ): Promise<void>;
+  append(
+    normalizedPath: string,
+    data: string,
+    options?: DataWriteOptions
+  ): Promise<void>;
+  appendBinary(
+    normalizedPath: string,
+    data: ArrayBuffer,
+    options?: DataWriteOptions
+  ): Promise<void>;
+  process(
+    normalizedPath: string,
+    fn: (data: string) => string,
+    options?: DataWriteOptions
+  ): Promise<string>;
+  getResourcePath(normalizedPath: string): string;
   mkdir(normalizedPath: string): Promise<void>;
+  trashSystem(normalizedPath: string): Promise<boolean>;
+  trashLocal(normalizedPath: string): Promise<void>;
+  rmdir(normalizedPath: string, recursive: boolean): Promise<void>;
   remove(normalizedPath: string): Promise<void>;
   rename(normalizedPath: string, normalizedNewPath: string): Promise<void>;
+  copy(normalizedPath: string, normalizedNewPath: string): Promise<void>;
 }
 
 export class FileSystemAdapter implements DataAdapter {
@@ -119,11 +143,48 @@ export class FileSystemAdapter implements DataAdapter {
     _options?: DataWriteOptions
   ): Promise<void> {}
 
+  async append(
+    _normalizedPath: string,
+    _data: string,
+    _options?: DataWriteOptions
+  ): Promise<void> {}
+
+  async appendBinary(
+    _normalizedPath: string,
+    _data: ArrayBuffer,
+    _options?: DataWriteOptions
+  ): Promise<void> {}
+
+  async process(
+    _normalizedPath: string,
+    fn: (data: string) => string,
+    _options?: DataWriteOptions
+  ): Promise<string> {
+    return fn("");
+  }
+
+  getResourcePath(normalizedPath: string): string {
+    return normalizedPath;
+  }
+
   async mkdir(_normalizedPath: string): Promise<void> {}
+
+  async trashSystem(_normalizedPath: string): Promise<boolean> {
+    return true;
+  }
+
+  async trashLocal(_normalizedPath: string): Promise<void> {}
+
+  async rmdir(_normalizedPath: string, _recursive: boolean): Promise<void> {}
 
   async remove(_normalizedPath: string): Promise<void> {}
 
   async rename(
+    _normalizedPath: string,
+    _normalizedNewPath: string
+  ): Promise<void> {}
+
+  async copy(
     _normalizedPath: string,
     _normalizedNewPath: string
   ): Promise<void> {}
@@ -171,12 +232,20 @@ export class TAbstractFile {
   vault: unknown;
   path: string;
   name: string;
-  parent: TAbstractFile | null = null;
+  parent: TFolder | null = null;
 
   constructor(path = "") {
     this.path = path;
     const idx = path.lastIndexOf("/");
     this.name = idx >= 0 ? path.slice(idx + 1) : path;
+  }
+}
+
+export class TFolder extends TAbstractFile {
+  children: TAbstractFile[] = [];
+
+  isRoot(): boolean {
+    return !this.path || this.path === "/";
   }
 }
 
@@ -199,25 +268,62 @@ export class TFile extends TAbstractFile {
   }
 }
 
+export class Vault {
+  adapter: DataAdapter;
+  configDir: string;
+  private configStore = new Map<string, unknown>();
+
+  constructor(adapter?: DataAdapter, configDir = ".obsidian") {
+    this.adapter = adapter ?? new FileSystemAdapter("");
+    this.configDir = configDir;
+  }
+
+  on(_name: string, _callback: (...args: unknown[]) => unknown): Record<string, unknown> {
+    return {};
+  }
+
+  getFiles(): TFile[] {
+    return [];
+  }
+
+  getAbstractFileByPath(_path: string): TAbstractFile | null {
+    return null;
+  }
+
+  getConfig(key: string): unknown {
+    return this.configStore.get(key);
+  }
+
+  setConfig(key: string, value: unknown): void {
+    this.configStore.set(key, value);
+  }
+
+  async appendBinary(
+    _file: TFile,
+    _data: ArrayBuffer,
+    _options?: DataWriteOptions
+  ): Promise<void> {}
+}
+
 export class App {
-  vault: {
-    adapter: DataAdapter;
-    on: (name: string, callback: (...args: unknown[]) => unknown) => unknown;
-    getFiles: () => TFile[];
-    getAbstractFileByPath: (path: string) => TAbstractFile | null;
-  };
+  vault: Vault;
   workspace: Record<string, unknown>;
   metadataCache: Record<string, unknown>;
+  fileManager: {
+    trashFile: (file: TAbstractFile) => Promise<void>;
+  };
 
-  constructor(adapter?: DataAdapter) {
-    this.vault = {
-      adapter: adapter ?? new FileSystemAdapter(""),
-      on: () => ({}),
-      getFiles: () => [],
-      getAbstractFileByPath: () => null,
+  constructor(adapter?: DataAdapter, configDir = ".obsidian") {
+    this.vault = new Vault(adapter, configDir);
+    this.workspace = {
+      onLayoutReady: (cb: () => unknown) => {
+        cb();
+      },
     };
-    this.workspace = {};
     this.metadataCache = {};
+    this.fileManager = {
+      trashFile: async (_file: TAbstractFile): Promise<void> => {},
+    };
   }
 }
 
@@ -279,14 +385,21 @@ export class Plugin {
   ): void {}
 }
 
-export class PluginSettingTab {
-  app: App;
-  plugin: Plugin;
-  containerEl: HTMLElement;
+export type SettingDefinitionItem<K extends string = string> = Record<
+  string,
+  unknown
+> & {
+  key?: K;
+};
 
-  constructor(app: App, plugin: Plugin) {
+export class SettingTab {
+  app: App;
+  icon = "";
+  containerEl: HTMLElement;
+  settingItems: SettingDefinitionItem[] = [];
+
+  constructor(app: App) {
     this.app = app;
-    this.plugin = plugin;
     this.containerEl = {
       empty: () => {},
       createEl: () => ({}),
@@ -294,9 +407,111 @@ export class PluginSettingTab {
     } as unknown as HTMLElement;
   }
 
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return [];
+  }
+
+  update(): void {
+    this.settingItems = this.getSettingDefinitions();
+  }
+
+  refreshDomState(): void {}
+
+  getControlValue(key: string): unknown {
+    return this.app.vault.getConfig(key);
+  }
+
+  setControlValue(key: string, value: unknown): void | Promise<void> {
+    this.app.vault.setConfig(key, value);
+  }
+
   display(): void {}
 
   hide(): void {}
+}
+
+export class PluginSettingTab extends SettingTab {
+  plugin: Plugin;
+
+  constructor(app: App, plugin: Plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+
+  override getControlValue(key: string): unknown {
+    const settings = (
+      this.plugin as unknown as { settings?: Record<string, unknown> }
+    ).settings;
+    return settings ? settings[key] : undefined;
+  }
+
+  override setControlValue(key: string, value: unknown): void | Promise<void> {
+    const settings = (
+      this.plugin as unknown as { settings?: Record<string, unknown> }
+    ).settings;
+    if (settings) {
+      settings[key] = value;
+    }
+  }
+}
+
+export class ButtonComponent {
+  buttonEl: HTMLButtonElement;
+  disabled = false;
+
+  constructor(_containerEl?: HTMLElement) {
+    this.buttonEl = {} as HTMLButtonElement;
+  }
+
+  setButtonText(_name: string): this {
+    return this;
+  }
+
+  setIcon(_icon: string): this {
+    return this;
+  }
+
+  setClass(_cls: string): this {
+    return this;
+  }
+
+  setTooltip(_tooltip: string): this {
+    return this;
+  }
+
+  setCta(): this {
+    return this;
+  }
+
+  removeCta(): this {
+    return this;
+  }
+
+  setWarning(): this {
+    return this;
+  }
+
+  setDestructive(): this {
+    return this;
+  }
+
+  removeDestructive(): this {
+    return this;
+  }
+
+  setDisabled(disabled: boolean): this {
+    this.disabled = disabled;
+    return this;
+  }
+
+  onClick(_callback: (evt: MouseEvent) => unknown): this {
+    return this;
+  }
+
+  then(cb: (component: this) => unknown): this {
+    cb(this);
+    return this;
+  }
 }
 
 export class Setting {
@@ -340,7 +555,7 @@ export class Setting {
 
   addTextArea(cb: (component: Record<string, unknown>) => unknown): this {
     const comp: Record<string, unknown> = {
-      inputEl: { classList: { add: () => {} } },
+      inputEl: { rows: 4, addClass: () => {}, classList: { add: () => {} } },
       setPlaceholder: () => comp,
       setValue: () => comp,
       onChange: () => comp,
@@ -372,15 +587,14 @@ export class Setting {
     return this;
   }
 
-  addButton(cb: (component: Record<string, unknown>) => unknown): this {
-    const comp: Record<string, unknown> = {
-      setButtonText: () => comp,
-      setCta: () => comp,
-      setWarning: () => comp,
-      setDisabled: () => comp,
-      onClick: () => comp,
-    };
+  addButton(cb: (component: ButtonComponent) => unknown): this {
+    const comp = new ButtonComponent();
     cb(comp);
+    return this;
+  }
+
+  then(cb: (setting: this) => unknown): this {
+    cb(this);
     return this;
   }
 }
@@ -398,8 +612,10 @@ export class Modal {
         empty: () => {},
         createEl: () => makeEl(),
         createDiv: () => makeEl(),
+        createSpan: () => makeEl(),
         setText: () => {},
         addClass: () => {},
+        removeClass: () => {},
       }) as unknown as HTMLElement;
     this.contentEl = makeEl();
     this.titleEl = makeEl();

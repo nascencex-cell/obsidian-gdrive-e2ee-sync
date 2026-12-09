@@ -41,6 +41,7 @@ const context = await esbuild.context({
   ],
   format: "cjs",
   target: "es2020",
+  supported: { "dynamic-import": false },
   logLevel: "info",
   sourcemap: prod ? false : "inline",
   treeShaking: true,

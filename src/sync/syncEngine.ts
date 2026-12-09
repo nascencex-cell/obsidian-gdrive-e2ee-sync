@@ -26,7 +26,6 @@ import {
 	type EncodedFileContext,
 	type EncryptionMode,
 	type LocalFileStat,
-	PLUGIN_ID,
 	PQC_KEYRING_FILENAME,
 	type PayloadCodec,
 	type PluginSettings,
@@ -71,6 +70,7 @@ export interface SyncEngineDeps {
 	getSettings: () => PluginSettings;
 	updateSettings: (patch: Partial<PluginSettings>) => Promise<void>;
 	getPassphrase: () => string | null;
+	getConfigDir?: () => string;
 	onProgress?: (ev: SyncProgressEvent) => void;
 	pqcKdfParams?: Argon2CostParams;
 }
@@ -188,8 +188,8 @@ function getRemoteDownloadChunkSize(
 function createRandomE2EEFileContext(totalPlaintextSize: number): EncodedFileContext {
 	const fileSalt = new Uint8Array(E2EE_FILE_SALT_BYTES);
 	const ivPrefix = new Uint8Array(E2EE_IV_PREFIX_BYTES);
-	globalThis.crypto.getRandomValues(fileSalt);
-	globalThis.crypto.getRandomValues(ivPrefix);
+	window.crypto.getRandomValues(fileSalt);
+	window.crypto.getRandomValues(ivPrefix);
 	return {
 		fileSalt,
 		ivPrefix,
@@ -332,7 +332,7 @@ export class SyncEngine {
 			for (const file of rawLocalFiles) {
 				const normalized = normalizeVaultPath(file.path);
 				if (!normalized) continue;
-				if (isPathExcluded(normalized, settings.excludePatterns, PLUGIN_ID)) {
+				if (isPathExcluded(normalized, settings.excludePatterns, this.deps.getConfigDir?.())) {
 					continue;
 				}
 				localMap.set(normalized, {
@@ -366,7 +366,7 @@ export class SyncEngine {
 				}
 
 				if (!decodedPath) continue;
-				if (isPathExcluded(decodedPath, settings.excludePatterns, PLUGIN_ID)) {
+				if (isPathExcluded(decodedPath, settings.excludePatterns, this.deps.getConfigDir?.())) {
 					continue;
 				}
 
@@ -399,7 +399,7 @@ export class SyncEngine {
 			for (const entry of this.deps.stateStore.getAllEntries()) {
 				const normalized = normalizeVaultPath(entry.vaultPath);
 				if (!normalized) continue;
-				if (isPathExcluded(normalized, settings.excludePatterns, PLUGIN_ID)) {
+				if (isPathExcluded(normalized, settings.excludePatterns, this.deps.getConfigDir?.())) {
 					continue;
 				}
 				indexMap.set(normalized, entry);
@@ -924,7 +924,7 @@ export class SyncEngine {
 			for (const file of rawLocalFiles) {
 				const normalized = normalizeVaultPath(file.path);
 				if (!normalized) continue;
-				if (isPathExcluded(normalized, settings.excludePatterns, PLUGIN_ID)) {
+				if (isPathExcluded(normalized, settings.excludePatterns, this.deps.getConfigDir?.())) {
 					continue;
 				}
 				localFiles.push({

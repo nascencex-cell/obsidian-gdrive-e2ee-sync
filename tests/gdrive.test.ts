@@ -14,6 +14,7 @@ import {
   toExactArrayBuffer,
 } from "../src/gdrive/httpClient";
 import {
+  GDriveAuthError,
   TokenManager,
   buildPkceAuthRequest,
   exchangeAuthCodeForTokens,
@@ -88,7 +89,9 @@ function concatBytes(chunks: Uint8Array[]): Uint8Array {
 
 afterEach(() => {
   __setMockRequestUrl(null);
+  Platform.isDesktop = true;
   Platform.isDesktopApp = true;
+  Platform.isMobile = false;
   Platform.isMobileApp = false;
 });
 
@@ -146,6 +149,43 @@ describe("httpClient", () => {
     expect(res.headers["range"]).toBe("bytes=0-262143");
     expect(res.headers["location"]).toBe("https://example.com/upload");
     expect(res.json).toBeNull();
+  });
+
+  it("ObsidianHttpClient parses JSON from response text without reading res.json", async () => {
+    let jsonGetterAccessed = false;
+    __setMockRequestUrl(async () => ({
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+      text: JSON.stringify({ id: "file-123", name: "note.md" }),
+      arrayBuffer: new ArrayBuffer(0),
+      get json(): unknown {
+        jsonGetterAccessed = true;
+        return { shouldNotBeRead: true };
+      },
+    }));
+
+    const client = new ObsidianHttpClient();
+    const okRes = await client.request({
+      url: "https://www.googleapis.com/drive/v3/files/file-123",
+      method: "GET",
+    });
+
+    expect(jsonGetterAccessed).toBe(false);
+    expect(okRes.json).toEqual({ id: "file-123", name: "note.md" });
+
+    __setMockRequestUrl(async () => ({
+      status: 502,
+      headers: { "Content-Type": "text/html" },
+      text: "<html>Bad Gateway</html>",
+      arrayBuffer: new ArrayBuffer(0),
+      json: null,
+    }));
+
+    const htmlRes = await client.request({
+      url: "https://www.googleapis.com/drive/v3/files/file-123",
+      method: "GET",
+    });
+    expect(htmlRes.json).toBeNull();
   });
 });
 
@@ -269,6 +309,7 @@ describe("oauth", () => {
   });
 
   it("runDesktopLoopbackAuth guards against mobile and completes loopback callback on desktop", async () => {
+    Platform.isDesktop = false;
     Platform.isDesktopApp = false;
     const dummyHttp: HttpClient = {
       async request() {
@@ -282,8 +323,9 @@ describe("oauth", () => {
         scopeMode: "drive.file",
         openBrowser: () => {},
       })
-    ).rejects.toThrow(/desktop/i);
+    ).rejects.toThrow(GDriveAuthError);
 
+    Platform.isDesktop = true;
     Platform.isDesktopApp = true;
     const mockHttp: HttpClient = {
       async request(opts) {

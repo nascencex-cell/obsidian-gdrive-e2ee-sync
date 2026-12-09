@@ -1,8 +1,8 @@
 {
   "id": "encrypted-drive-sync",
   "name": "Encrypted Drive Sync",
-  "version": "1.0.1",
-  "minAppVersion": "1.5.0",
+  "version": "1.0.2",
+  "minAppVersion": "1.14.0",
   "description": "Sync vault notes and large attachments with Google Drive using optional end-to-end encryption and resumable chunked transfers.",
   "author": "nascencex-cell",
   "authorUrl": "https://github.com/nascencex-cell",

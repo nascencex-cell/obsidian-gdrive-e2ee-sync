@@ -1,4 +1,5 @@
 import { Platform } from "obsidian";
+import { uint8ToBase64Url } from "../crypto/e2ee";
 import type {
   DeviceCodePrompt,
   DriveScopeMode,
@@ -14,20 +15,18 @@ const GOOGLE_DEVICE_CODE_ENDPOINT = "https://oauth2.googleapis.com/device/code";
 const DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";
 const TOKEN_REFRESH_SAFETY_WINDOW_MS = 60_000;
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
-    binary += String.fromCharCode(...slice);
+export class GDriveAuthError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GDriveAuthError";
+    Object.setPrototypeOf(this, new.target.prototype);
   }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
 function generateRandomBase64Url(byteLength: number): string {
   const bytes = new Uint8Array(byteLength);
-  globalThis.crypto.getRandomValues(bytes);
-  return bytesToBase64Url(bytes);
+  window.crypto.getRandomValues(bytes);
+  return uint8ToBase64Url(bytes);
 }
 
 function createAbortError(message = "Operation aborted"): Error {
@@ -128,10 +127,10 @@ async function sleepWithAbort(
   }
   await new Promise<void>((resolve, reject) => {
     const onAbort = () => {
-      clearTimeout(timer);
+      window.clearTimeout(timer);
       reject(createAbortError("Device code sign-in cancelled."));
     };
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
@@ -158,11 +157,11 @@ export async function buildPkceAuthRequest(params: {
   const codeVerifier = generateRandomBase64Url(48);
   const state = generateRandomBase64Url(24);
   const verifierBytes = new TextEncoder().encode(codeVerifier);
-  const digestBuffer = await globalThis.crypto.subtle.digest(
+  const digestBuffer = await window.crypto.subtle.digest(
     "SHA-256",
     toExactArrayBuffer(verifierBytes)
   );
-  const codeChallenge = bytesToBase64Url(new Uint8Array(digestBuffer));
+  const codeChallenge = uint8ToBase64Url(new Uint8Array(digestBuffer));
 
   const query = new URLSearchParams({
     client_id: clientId,
@@ -286,14 +285,22 @@ export async function runDesktopLoopbackAuth(
     timeoutMs?: number;
   }
 ): Promise<OAuthTokens> {
-  if (!Platform.isDesktopApp) {
-    throw new Error(
+  if (!Platform.isDesktop) {
+    throw new GDriveAuthError(
       "Desktop loopback OAuth requires the Obsidian desktop app. Use PKCE manual or Device Code flow on mobile."
     );
   }
 
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const httpMod = require("http") as typeof import("http");
+  let importedHttp: typeof import("http") | null = null;
+  if (Platform.isDesktop) {
+    importedHttp = await import("http");
+  }
+  if (!importedHttp) {
+    throw new GDriveAuthError(
+      "Desktop loopback OAuth requires Node.js HTTP support on desktop."
+    );
+  }
+  const httpMod = importedHttp;
   const timeoutMs = params.timeoutMs ?? 180_000;
 
   let codeVerifier = "";
@@ -302,7 +309,7 @@ export async function runDesktopLoopbackAuth(
   const authCode = await new Promise<string>((resolve, reject) => {
     let settled = false;
     let expectedState = "";
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: number | null = null;
 
     const server = httpMod.createServer((req, res) => {
       const reqUrl = new URL(req.url ?? "/", redirectUri || "http://127.0.0.1");
@@ -349,7 +356,7 @@ export async function runDesktopLoopbackAuth(
 
     const cleanup = () => {
       if (timer !== null) {
-        clearTimeout(timer);
+        window.clearTimeout(timer);
         timer = null;
       }
       try {
@@ -388,7 +395,7 @@ export async function runDesktopLoopbackAuth(
 
       redirectUri = `http://127.0.0.1:${address.port}/callback`;
 
-      timer = setTimeout(() => {
+      timer = window.setTimeout(() => {
         finish(new Error("Timed out waiting for Google OAuth browser sign-in."));
       }, timeoutMs);
 

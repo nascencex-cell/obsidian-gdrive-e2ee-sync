@@ -1,7 +1,8 @@
-import { App, FileSystemAdapter, Platform } from "obsidian";
+import { App, DataAdapter, Platform } from "obsidian";
 import {
   BeginWriteOptions,
   ChunkFileAdapter,
+  LEGACY_PLUGIN_ID,
   LocalFileStat,
   PLUGIN_ID,
   PQC_KEYRING_FILENAME,
@@ -12,60 +13,11 @@ import { normalizeVaultPath } from "../utils/pathFilter";
 const WEBCRYPTO_HASH_THRESHOLD_BYTES = 32 * 1024 * 1024;
 const STREAM_HASH_CHUNK_BYTES = 4 * 1024 * 1024;
 
-interface NodeDirentLike {
-  name: string;
-  isDirectory(): boolean;
-  isFile(): boolean;
-  isSymbolicLink(): boolean;
-}
-
-interface NodeStatLike {
-  mtimeMs: number;
+interface ActiveReadCache {
+  path: string;
+  mtime: number;
   size: number;
-  isFile(): boolean;
-  isDirectory(): boolean;
-}
-
-interface NodeFileHandleLike {
-  read(
-    buffer: Uint8Array,
-    offset: number,
-    length: number,
-    position: number | null
-  ): Promise<{ bytesRead: number }>;
-  write(
-    buffer: Uint8Array,
-    offset?: number,
-    length?: number,
-    position?: number | null
-  ): Promise<{ bytesWritten: number }>;
-  truncate(len?: number): Promise<void>;
-  close(): Promise<void>;
-}
-
-interface NodeFsLike {
-  promises: {
-    open(path: string, flags: string): Promise<NodeFileHandleLike>;
-    stat(path: string): Promise<NodeStatLike>;
-    readdir(
-      path: string,
-      options: { withFileTypes: true }
-    ): Promise<NodeDirentLike[]>;
-    readFile(path: string): Promise<Uint8Array>;
-    mkdir(path: string, options?: { recursive?: boolean }): Promise<string | undefined>;
-    rename(oldPath: string, newPath: string): Promise<void>;
-    unlink(path: string): Promise<void>;
-    utimes(path: string, atime: number, mtime: number): Promise<void>;
-  };
-}
-
-function getDesktopFs(app: App): NodeFsLike | null {
-  if (Platform.isDesktopApp && app.vault.adapter instanceof FileSystemAdapter) {
-    // Dynamic desktop-only require guarded strictly by Platform.isDesktopApp
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    return require("fs") as NodeFsLike;
-  }
-  return null;
+  data: ArrayBuffer;
 }
 
 function assertSafeVaultPath(vaultPath: string): string {
@@ -125,6 +77,28 @@ function bytesToHex(bytes: Uint8Array): string {
     hex += bytes[i].toString(16).padStart(2, "0");
   }
   return hex;
+}
+
+function randomStagingToken(): string {
+  if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(4);
+    window.crypto.getRandomValues(bytes);
+    return bytesToHex(bytes);
+  }
+  return Math.random().toString(36).slice(2, 10);
+}
+
+async function removeIfExists(
+  adapter: DataAdapter,
+  normPath: string
+): Promise<void> {
+  try {
+    if (await adapter.exists(normPath)) {
+      await adapter.remove(normPath);
+    }
+  } catch {
+    // Best-effort cleanup of staging file
+  }
 }
 
 const SHA256_K = new Uint32Array([
@@ -272,8 +246,8 @@ export class IncrementalSha256 {
 }
 
 async function computeSha256Bytes(bytes: Uint8Array): Promise<string> {
-  if (globalThis.crypto && globalThis.crypto.subtle) {
-    const digest = await globalThis.crypto.subtle.digest(
+  if (typeof window !== "undefined" && window.crypto?.subtle) {
+    const digest = await window.crypto.subtle.digest(
       "SHA-256",
       toExactArrayBuffer(bytes)
     );
@@ -284,26 +258,16 @@ async function computeSha256Bytes(bytes: Uint8Array): Promise<string> {
   return hasher.digestHex();
 }
 
-function isEnoent(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: unknown }).code === "ENOENT"
-  );
-}
-
 /**
- * Cross-platform Obsidian file chunk adapter.
- * - Desktop (`Platform.isDesktopApp && FileSystemAdapter`): uses dynamically
- *   loaded Node `fs.promises.open` for low-memory chunk reads and `.ogdtmp`
- *   atomic staged writes.
- * - Mobile (iOS/Android): falls back to `app.vault.adapter.readBinary` and
- *   `writeBinary` with exact `ArrayBuffer` slicing.
+ * Cross-platform Obsidian file chunk adapter built exclusively on Obsidian's
+ * `Vault#adapter` (`DataAdapter`), using `appendBinary` for streaming staged
+ * `.ogdtmp` / `.ogdpart` writes and a single-active-file slice cache keyed by
+ * `(normalizedPath, mtime, size)` for fast multi-chunk upload reads.
  */
 export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
   private readonly app: App;
   private readonly pluginId: string;
+  private activeReadCache: ActiveReadCache | null = null;
 
   constructor(app: App, pluginId: string = PLUGIN_ID) {
     this.app = app;
@@ -312,89 +276,61 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
 
   get isMobile(): boolean {
     return (
-      Boolean(Platform.isMobileApp) ||
-      !(
-        Platform.isDesktopApp &&
-        this.app.vault.adapter instanceof FileSystemAdapter
-      )
+      Boolean(Platform.isMobileApp || Platform.isMobile) ||
+      !(Platform.isDesktopApp || Platform.isDesktop)
     );
   }
 
-  private resolveDesktopPath(normPath: string): string {
-    const adapter = this.app.vault.adapter as FileSystemAdapter;
-    const base = adapter.getBasePath().replace(/[\\/]+$/, "");
-    if (!normPath) {
-      return base;
+  clearReadCache(): void {
+    this.activeReadCache = null;
+  }
+
+  private invalidateReadCacheFor(normPath: string): void {
+    if (this.activeReadCache && this.activeReadCache.path === normPath) {
+      this.activeReadCache = null;
     }
-    const sep = base.includes("\\") ? "\\" : "/";
-    const rel = sep === "\\" ? normPath.replace(/\//g, "\\") : normPath;
-    return `${base}${sep}${rel}`;
+  }
+
+  private getNormalizedConfigDir(): string {
+    return normalizeVaultPath(this.app.vault.configDir || "");
   }
 
   private shouldSkipInternalDir(normRelPath: string): boolean {
-    const selfPluginDir = `.obsidian/plugins/${this.pluginId}`;
+    if (normRelPath === ".git" || normRelPath.startsWith(".git/")) {
+      return true;
+    }
+
+    const configDir = this.getNormalizedConfigDir();
+    const pluginIds =
+      this.pluginId === LEGACY_PLUGIN_ID
+        ? [this.pluginId]
+        : [this.pluginId, LEGACY_PLUGIN_ID];
+
+    if (configDir) {
+      for (const id of pluginIds) {
+        const pluginDir = `${configDir}/plugins/${id}`;
+        if (normRelPath === pluginDir || normRelPath.startsWith(`${pluginDir}/`)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    const segments = normRelPath.split("/");
     return (
-      normRelPath === ".git" ||
-      normRelPath.startsWith(".git/") ||
-      normRelPath === selfPluginDir ||
-      normRelPath.startsWith(`${selfPluginDir}/`)
+      segments.length >= 3 &&
+      segments[0].startsWith(".") &&
+      segments[0].length > 1 &&
+      segments[1] === "plugins" &&
+      pluginIds.includes(segments[2])
     );
   }
 
   async listFiles(): Promise<LocalFileStat[]> {
+    this.clearReadCache();
     const results: LocalFileStat[] = [];
-    const fs = getDesktopFs(this.app);
-
-    if (fs) {
-      const walkDisk = async (relDir: string): Promise<void> => {
-        const absDir = this.resolveDesktopPath(relDir);
-        let entries: NodeDirentLike[];
-        try {
-          entries = await fs.promises.readdir(absDir, { withFileTypes: true });
-        } catch (err) {
-          if (isEnoent(err)) {
-            return;
-          }
-          throw err;
-        }
-        for (const entry of entries) {
-          if (entry.isSymbolicLink()) {
-            continue;
-          }
-          const relPath = relDir ? `${relDir}/${entry.name}` : entry.name;
-          if (entry.isDirectory()) {
-            if (this.shouldSkipInternalDir(relPath)) {
-              continue;
-            }
-            await walkDisk(relPath);
-          } else if (entry.isFile()) {
-            if (isStagingFileName(entry.name)) {
-              continue;
-            }
-            try {
-              const st = await fs.promises.stat(
-                this.resolveDesktopPath(relPath)
-              );
-              results.push({
-                path: relPath,
-                mtime: Math.floor(st.mtimeMs),
-                size: st.size,
-              });
-            } catch (err) {
-              if (!isEnoent(err)) {
-                throw err;
-              }
-            }
-          }
-        }
-      };
-
-      await walkDisk("");
-      results.sort((a, b) => a.path.localeCompare(b.path));
-      return results;
-    }
-
     const adapter = this.app.vault.adapter;
+
     const walkAdapter = async (relDir: string): Promise<void> => {
       const listed = await adapter.list(relDir);
       for (const rawFile of listed.files) {
@@ -431,27 +367,6 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
 
   async stat(path: string): Promise<LocalFileStat | null> {
     const norm = assertSafeVaultPath(path);
-    const fs = getDesktopFs(this.app);
-
-    if (fs) {
-      try {
-        const st = await fs.promises.stat(this.resolveDesktopPath(norm));
-        if (!st.isFile()) {
-          return null;
-        }
-        return {
-          path: norm,
-          mtime: Math.floor(st.mtimeMs),
-          size: st.size,
-        };
-      } catch (err) {
-        if (isEnoent(err)) {
-          return null;
-        }
-        throw err;
-      }
-    }
-
     const st = await this.app.vault.adapter.stat(norm);
     if (!st || st.type !== "file") {
       return null;
@@ -461,6 +376,40 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
       mtime: Math.floor(st.mtime),
       size: st.size,
     };
+  }
+
+  private async loadCachedBinary(norm: string): Promise<ArrayBuffer> {
+    if (this.activeReadCache && this.activeReadCache.path !== norm) {
+      this.activeReadCache = null;
+    }
+
+    const st = await this.app.vault.adapter.stat(norm);
+    if (!st || st.type !== "file") {
+      this.invalidateReadCacheFor(norm);
+      throw new Error(`File not found: ${norm}`);
+    }
+
+    const mtime = Math.floor(st.mtime);
+    const size = st.size;
+
+    if (
+      this.activeReadCache &&
+      this.activeReadCache.path === norm &&
+      this.activeReadCache.mtime === mtime &&
+      this.activeReadCache.size === size
+    ) {
+      return this.activeReadCache.data;
+    }
+
+    this.activeReadCache = null;
+    const ab = await this.app.vault.adapter.readBinary(norm);
+    this.activeReadCache = {
+      path: norm,
+      mtime,
+      size,
+      data: ab,
+    };
+    return ab;
   }
 
   async readChunk(
@@ -476,49 +425,24 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
       return new Uint8Array(0);
     }
 
-    const fs = getDesktopFs(this.app);
-    if (fs) {
-      const fullPath = this.resolveDesktopPath(norm);
-      const fh = await fs.promises.open(fullPath, "r");
-      try {
-        const buf = new Uint8Array(length);
-        let totalRead = 0;
-        while (totalRead < length) {
-          const { bytesRead } = await fh.read(
-            buf,
-            totalRead,
-            length - totalRead,
-            offset + totalRead
-          );
-          if (bytesRead === 0) {
-            break;
-          }
-          totalRead += bytesRead;
-        }
-        if (totalRead === length) {
-          return buf;
-        }
-        return buf.slice(0, totalRead);
-      } finally {
-        await fh.close();
-      }
+    const ab = await this.loadCachedBinary(norm);
+    if (offset >= ab.byteLength) {
+      return new Uint8Array(0);
     }
-
-    const ab = await this.app.vault.adapter.readBinary(norm);
-    const start = Math.min(offset, ab.byteLength);
     const end = Math.min(offset + length, ab.byteLength);
-    return new Uint8Array(ab.slice(start, end));
+    return new Uint8Array(ab.slice(offset, end));
+  }
+
+  async readSlice(
+    path: string,
+    offset: number,
+    length: number
+  ): Promise<Uint8Array> {
+    return this.readChunk(path, offset, length);
   }
 
   async readAll(path: string): Promise<Uint8Array> {
     const norm = assertSafeVaultPath(path);
-    const fs = getDesktopFs(this.app);
-
-    if (fs) {
-      const raw = await fs.promises.readFile(this.resolveDesktopPath(norm));
-      return new Uint8Array(toExactArrayBuffer(raw));
-    }
-
     const ab = await this.app.vault.adapter.readBinary(norm);
     return new Uint8Array(ab.slice(0));
   }
@@ -526,20 +450,6 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
   async statPart(path: string): Promise<number | null> {
     const norm = assertSafeVaultPath(path);
     const partNorm = partPathOf(norm);
-    const fs = getDesktopFs(this.app);
-
-    if (fs) {
-      try {
-        const st = await fs.promises.stat(this.resolveDesktopPath(partNorm));
-        return st.isFile() ? st.size : null;
-      } catch (err) {
-        if (isEnoent(err)) {
-          return null;
-        }
-        throw err;
-      }
-    }
-
     const st = await this.app.vault.adapter.stat(partNorm);
     if (!st || st.type !== "file") {
       return null;
@@ -550,22 +460,7 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
   async deletePart(path: string): Promise<void> {
     const norm = assertSafeVaultPath(path);
     const partNorm = partPathOf(norm);
-    const fs = getDesktopFs(this.app);
-
-    if (fs) {
-      try {
-        await fs.promises.unlink(this.resolveDesktopPath(partNorm));
-      } catch (err) {
-        if (!isEnoent(err)) {
-          throw err;
-        }
-      }
-      return;
-    }
-
-    if (await this.app.vault.adapter.exists(partNorm)) {
-      await this.app.vault.adapter.remove(partNorm);
-    }
+    await removeIfExists(this.app.vault.adapter, partNorm);
   }
 
   async beginWrite(
@@ -577,177 +472,41 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
       totalExpectedBytesOrOptions
     );
     await this.ensureParentFolders(norm);
-    const fs = getDesktopFs(this.app);
 
-    if (fs) {
-      const fullPath = this.resolveDesktopPath(norm);
-      const partNorm = partPathOf(norm);
-      const stagePath = resumable
-        ? this.resolveDesktopPath(partNorm)
-        : `${fullPath}.${Date.now()}-${Math.random().toString(36).slice(2, 10)}.ogdtmp`;
+    const adapter = this.app.vault.adapter;
+    const stageNorm = resumable
+      ? partPathOf(norm)
+      : `${norm}.${Date.now()}-${randomStagingToken()}.ogdtmp`;
 
-      let fh: NodeFileHandleLike | null = null;
-      let writePos = 0;
-
-      if (resumable && resumeOffset > 0) {
-        let st: NodeStatLike;
-        try {
-          st = await fs.promises.stat(stagePath);
-        } catch (err) {
-          if (isEnoent(err)) {
-            throw new Error(
-              `Cannot resume write for ${norm}: missing part file ${partNorm}`
-            );
-          }
-          throw err;
-        }
-        if (!st.isFile() || st.size < resumeOffset) {
-          throw new Error(
-            `Cannot resume write for ${norm}: part file size ${st.size} is smaller than resumeOffset ${resumeOffset}`
-          );
-        }
-        fh = await fs.promises.open(stagePath, "r+");
-        try {
-          if (st.size !== resumeOffset) {
-            await fh.truncate(resumeOffset);
-          }
-        } catch (err) {
-          await fh.close().catch(() => {});
-          throw err;
-        }
-        writePos = resumeOffset;
-      } else {
-        fh = await fs.promises.open(stagePath, "w");
-        writePos = 0;
-      }
-
-      let finished = false;
-
-      const abortImpl = async (): Promise<void> => {
-        if (finished) {
-          return;
-        }
-        finished = true;
-        if (fh) {
-          await fh.close().catch(() => {});
-          fh = null;
-        }
-        await fs.promises.unlink(stagePath).catch(() => {});
-      };
-
-      return {
-        writeChunk: async (chunk: Uint8Array): Promise<void> => {
-          if (finished || !fh) {
-            throw new Error(`Writer already closed for ${norm}`);
-          }
-          let written = 0;
-          while (written < chunk.byteLength) {
-            const { bytesWritten } = await fh.write(
-              chunk,
-              written,
-              chunk.byteLength - written,
-              writePos
-            );
-            if (bytesWritten <= 0) {
-              throw new Error(`Short write while writing ${norm}`);
-            }
-            written += bytesWritten;
-            writePos += bytesWritten;
-          }
-        },
-        commit: async (mtime?: number): Promise<void> => {
-          if (finished) {
-            return;
-          }
-          finished = true;
-          try {
-            if (fh) {
-              await fh.close();
-              fh = null;
-            }
-            if (mtime !== undefined && Number.isFinite(mtime)) {
-              const sec = mtime / 1000;
-              await fs.promises.utimes(stagePath, sec, sec).catch(() => {});
-            }
-            try {
-              await fs.promises.rename(stagePath, fullPath);
-            } catch (renameErr) {
-              // On Windows, replacing an existing file can occasionally hit EPERM/EEXIST
-              await fs.promises.unlink(fullPath).catch(() => {});
-              await fs.promises.rename(stagePath, fullPath).catch(() => {
-                throw renameErr;
-              });
-            }
-          } catch (err) {
-            if (!resumable) {
-              await fs.promises.unlink(stagePath).catch(() => {});
-            }
-            throw err;
-          }
-        },
-        abort: abortImpl,
-        pause: async (): Promise<void> => {
-          if (!resumable) {
-            await abortImpl();
-            return;
-          }
-          if (finished) {
-            return;
-          }
-          finished = true;
-          if (fh) {
-            await fh.close();
-            fh = null;
-          }
-        },
-      };
-    }
-
-    const partNorm = partPathOf(norm);
-    const chunks: Uint8Array[] = [];
-    let totalLen = 0;
+    let stageInitialized = false;
 
     if (resumable && resumeOffset > 0) {
-      const st = await this.app.vault.adapter.stat(partNorm);
+      const st = await adapter.stat(stageNorm);
       if (!st || st.type !== "file" || st.size < resumeOffset) {
         throw new Error(
           `Cannot resume write for ${norm}: part file size ${st?.size ?? 0} is smaller than resumeOffset ${resumeOffset}`
         );
       }
-      const existingAb = await this.app.vault.adapter.readBinary(partNorm);
-      if (existingAb.byteLength < resumeOffset) {
-        throw new Error(
-          `Cannot resume write for ${norm}: part file bytes ${existingAb.byteLength} < resumeOffset ${resumeOffset}`
-        );
+      if (st.size > resumeOffset) {
+        const existingAb = await adapter.readBinary(stageNorm);
+        if (existingAb.byteLength < resumeOffset) {
+          throw new Error(
+            `Cannot resume write for ${norm}: part file bytes ${existingAb.byteLength} < resumeOffset ${resumeOffset}`
+          );
+        }
+        await adapter.writeBinary(stageNorm, existingAb.slice(0, resumeOffset));
       }
-      const prefix = new Uint8Array(existingAb.slice(0, resumeOffset));
-      chunks.push(prefix);
-      totalLen = prefix.byteLength;
+      stageInitialized = true;
     }
 
     let finished = false;
-
-    const combine = (): Uint8Array => {
-      const combined = new Uint8Array(totalLen);
-      let offset = 0;
-      for (const part of chunks) {
-        combined.set(part, offset);
-        offset += part.byteLength;
-      }
-      chunks.length = 0;
-      return combined;
-    };
 
     const abortImpl = async (): Promise<void> => {
       if (finished) {
         return;
       }
       finished = true;
-      chunks.length = 0;
-      totalLen = 0;
-      if (resumable) {
-        await this.deletePart(norm);
-      }
+      await removeIfExists(adapter, stageNorm);
     };
 
     return {
@@ -755,24 +514,42 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
         if (finished) {
           throw new Error(`Writer already closed for ${norm}`);
         }
-        const copy = new Uint8Array(chunk.byteLength);
-        copy.set(chunk);
-        chunks.push(copy);
-        totalLen += copy.byteLength;
+        if (!stageInitialized) {
+          await adapter.writeBinary(stageNorm, toExactArrayBuffer(chunk));
+          stageInitialized = true;
+        } else if (chunk.byteLength > 0) {
+          await adapter.appendBinary(stageNorm, toExactArrayBuffer(chunk));
+        }
       },
       commit: async (mtime?: number): Promise<void> => {
         if (finished) {
           return;
         }
         finished = true;
-        const combined = combine();
-        await this.app.vault.adapter.writeBinary(
-          norm,
-          toExactArrayBuffer(combined),
-          mtime !== undefined && Number.isFinite(mtime) ? { mtime } : undefined
-        );
-        if (resumable) {
-          await this.deletePart(norm);
+        this.invalidateReadCacheFor(norm);
+
+        const writeOpts =
+          mtime !== undefined && Number.isFinite(mtime)
+            ? { mtime: Math.floor(mtime) }
+            : undefined;
+
+        try {
+          if (!stageInitialized) {
+            await adapter.writeBinary(stageNorm, new ArrayBuffer(0), writeOpts);
+            stageInitialized = true;
+          } else if (writeOpts) {
+            await adapter.appendBinary(stageNorm, new ArrayBuffer(0), writeOpts);
+          }
+
+          if (await adapter.exists(norm)) {
+            await adapter.remove(norm);
+          }
+          await adapter.rename(stageNorm, norm);
+        } catch (err) {
+          if (!resumable) {
+            await removeIfExists(adapter, stageNorm);
+          }
+          throw err;
         }
       },
       abort: abortImpl,
@@ -785,49 +562,32 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
           return;
         }
         finished = true;
-        const combined = combine();
-        await this.app.vault.adapter.writeBinary(
-          partNorm,
-          toExactArrayBuffer(combined)
-        );
+        if (!stageInitialized) {
+          await adapter.writeBinary(stageNorm, new ArrayBuffer(0));
+          stageInitialized = true;
+        }
       },
     };
   }
 
   async deleteFile(path: string): Promise<void> {
     const norm = assertSafeVaultPath(path);
-    const fs = getDesktopFs(this.app);
-
-    if (fs) {
-      try {
-        await fs.promises.unlink(this.resolveDesktopPath(norm));
-      } catch (err) {
-        if (!isEnoent(err)) {
-          throw err;
-        }
-      }
-      return;
-    }
-
-    if (await this.app.vault.adapter.exists(norm)) {
-      await this.app.vault.adapter.remove(norm);
-    }
+    this.invalidateReadCacheFor(norm);
+    await removeIfExists(this.app.vault.adapter, norm);
   }
 
   async renameFile(oldPath: string, newPath: string): Promise<void> {
     const oldNorm = assertSafeVaultPath(oldPath);
     const newNorm = assertSafeVaultPath(newPath);
-    await this.ensureParentFolders(newNorm);
-
-    const fs = getDesktopFs(this.app);
-    if (fs) {
-      await fs.promises.rename(
-        this.resolveDesktopPath(oldNorm),
-        this.resolveDesktopPath(newNorm)
-      );
+    if (oldNorm === newNorm) {
       return;
     }
-
+    this.invalidateReadCacheFor(oldNorm);
+    this.invalidateReadCacheFor(newNorm);
+    await this.ensureParentFolders(newNorm);
+    if (await this.app.vault.adapter.exists(newNorm)) {
+      await this.app.vault.adapter.remove(newNorm);
+    }
     await this.app.vault.adapter.rename(oldNorm, newNorm);
   }
 
@@ -835,14 +595,6 @@ export class ObsidianChunkFileAdapter implements ChunkFileAdapter {
     const norm = assertSafeVaultPath(path);
     const parent = parentDirOf(norm);
     if (!parent) {
-      return;
-    }
-
-    const fs = getDesktopFs(this.app);
-    if (fs) {
-      await fs.promises.mkdir(this.resolveDesktopPath(parent), {
-        recursive: true,
-      });
       return;
     }
 
@@ -1108,8 +860,8 @@ export class InMemoryChunkFileAdapter implements ChunkFileAdapter {
     this.files.set(newNorm, entry);
   }
 
-  async ensureParentFolders(_path: string): Promise<void> {
-    // Directories are implicit in the in-memory map
+  async ensureParentFolders(path: string): Promise<void> {
+    assertSafeVaultPath(path);
   }
 
   async computeSha256Hex(path: string): Promise<string> {
