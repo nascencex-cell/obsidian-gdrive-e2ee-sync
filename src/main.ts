@@ -4,6 +4,7 @@ import {
 	Platform,
 	Plugin,
 	TFolder,
+	Tasks,
 	setIcon,
 } from "obsidian";
 import {
@@ -129,9 +130,12 @@ export default class DriveE2EESyncPlugin extends Plugin {
 	private vaultReady = false;
 
 	private activeSyncAbortController: AbortController | null = null;
+	private activeSyncPromise: Promise<SyncRunSummary | null> | null = null;
 	private activeAuthAbortController: AbortController | null = null;
 	private pendingPkceAuth: PendingPkceState | null = null;
 	private saveQueue: Promise<void> = Promise.resolve();
+	private isQuitting = false;
+	private lastBackgroundSyncAt = 0;
 
 	async onload(): Promise<void> {
 		await this.loadPluginData();
@@ -204,6 +208,9 @@ export default class DriveE2EESyncPlugin extends Plugin {
 
 		this.app.workspace.onLayoutReady(() => {
 			this.vaultReady = true;
+			if (this.settings.syncOnStartup) {
+				void this.runStartupSync();
+			}
 		});
 
 		this.registerEvent(
@@ -246,6 +253,18 @@ export default class DriveE2EESyncPlugin extends Plugin {
 				this.scheduleDebouncedSync(oldPath);
 			})
 		);
+
+		this.registerEvent(
+			this.app.workspace.on("quit", (tasks: Tasks) => {
+				this.handleWorkspaceQuit(tasks);
+			})
+		);
+
+		this.registerDomEvent(activeDocument, "visibilitychange", () => {
+			if (activeDocument.visibilityState === "hidden") {
+				this.handleVisibilityHidden();
+			}
+		});
 
 		this.reconfigureAutoSync();
 	}
@@ -369,6 +388,20 @@ export default class DriveE2EESyncPlugin extends Plugin {
 			this.settings.chunkSizeBytes = DEFAULT_CHUNK_SIZE;
 		}
 
+		this.settings.syncOnStartup = Boolean(this.settings.syncOnStartup);
+		this.settings.syncOnQuit = Boolean(this.settings.syncOnQuit);
+		if (
+			!Number.isFinite(this.settings.syncOnQuitTimeoutSeconds) ||
+			this.settings.syncOnQuitTimeoutSeconds < 3 ||
+			this.settings.syncOnQuitTimeoutSeconds > 120
+		) {
+			this.settings.syncOnQuitTimeoutSeconds = 15;
+		} else {
+			this.settings.syncOnQuitTimeoutSeconds = Math.floor(
+				this.settings.syncOnQuitTimeoutSeconds
+			);
+		}
+
 		let needsSave = false;
 		if (!this.settings.deviceId) {
 			this.settings.deviceId = generateDeviceId();
@@ -454,6 +487,125 @@ export default class DriveE2EESyncPlugin extends Plugin {
 					void this.syncNow({ silent: true });
 				}, intervalMs)
 			);
+		}
+	}
+
+	private canRunSilentLifecycleSync(): boolean {
+		if (!this.settings.tokens?.accessToken) {
+			return false;
+		}
+		if (isEncryptedMode(this.settings.encryptionMode) && !this.sessionPassphrase) {
+			return false;
+		}
+		return true;
+	}
+
+	private async runStartupSync(): Promise<void> {
+		if (
+			!this.settings.syncOnStartup ||
+			!this.settings.tokens?.accessToken ||
+			this.isQuitting
+		) {
+			return;
+		}
+		await this.syncNow({ silent: true });
+	}
+
+	private handleWorkspaceQuit(tasks: Tasks): void {
+		if (this.autoSyncIntervalId !== null) {
+			window.clearInterval(this.autoSyncIntervalId);
+			this.autoSyncIntervalId = null;
+		}
+		if (this.modifyDebounceTimer !== null) {
+			window.clearTimeout(this.modifyDebounceTimer);
+			this.modifyDebounceTimer = null;
+		}
+		if (!this.settings.syncOnQuit) {
+			return;
+		}
+		if (this.activeSyncPromise === null && !this.canRunSilentLifecycleSync()) {
+			return;
+		}
+		tasks.add(() => this.runQuitSync());
+	}
+
+	private handleVisibilityHidden(): void {
+		if (
+			this.isQuitting ||
+			!this.vaultReady ||
+			!this.settings.syncOnQuit ||
+			!this.canRunSilentLifecycleSync()
+		) {
+			return;
+		}
+
+		const hadPendingDebounce = this.modifyDebounceTimer !== null;
+
+		if (!Platform.isDesktop || Platform.isMobile || Platform.isMobileApp) {
+			const now = Date.now();
+			if (!hadPendingDebounce && now - this.lastBackgroundSyncAt < 15_000) {
+				return;
+			}
+			this.lastBackgroundSyncAt = now;
+			void this.runQuitSync();
+			return;
+		}
+
+		if (hadPendingDebounce) {
+			if (this.modifyDebounceTimer !== null) {
+				window.clearTimeout(this.modifyDebounceTimer);
+				this.modifyDebounceTimer = null;
+			}
+			void this.syncNow({ silent: true });
+		}
+	}
+
+	async runQuitSync(): Promise<void> {
+		if (this.modifyDebounceTimer !== null) {
+			window.clearTimeout(this.modifyDebounceTimer);
+			this.modifyDebounceTimer = null;
+		}
+		if (this.isQuitting) {
+			return;
+		}
+
+		this.isQuitting = true;
+		let timeoutId: number | null = null;
+
+		try {
+			const syncTask =
+				this.activeSyncPromise ??
+				(this.canRunSilentLifecycleSync()
+					? this.syncNow({ silent: true, suppressNotices: true })
+					: Promise.resolve(null));
+
+			const timeoutSeconds = Math.min(
+				120,
+				Math.max(3, Math.floor(this.settings.syncOnQuitTimeoutSeconds || 15))
+			);
+			const timeoutMs = timeoutSeconds * 1000;
+
+			const timeoutPromise = new Promise<void>((resolve) => {
+				timeoutId = window.setTimeout(() => {
+					timeoutId = null;
+					this.activeSyncAbortController?.abort();
+					resolve();
+				}, timeoutMs);
+			});
+
+			await Promise.race([
+				syncTask.then(
+					() => undefined,
+					() => undefined
+				),
+				timeoutPromise,
+			]);
+		} finally {
+			if (timeoutId !== null) {
+				window.clearTimeout(timeoutId);
+				timeoutId = null;
+			}
+			this.isQuitting = false;
 		}
 	}
 
@@ -583,18 +735,22 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		});
 	}
 
-	async syncNow(options?: { silent?: boolean }): Promise<SyncRunSummary | null> {
+	async syncNow(options?: {
+		silent?: boolean;
+		suppressNotices?: boolean;
+	}): Promise<SyncRunSummary | null> {
 		const silent = options?.silent ?? false;
+		const suppressNotices = options?.suppressNotices ?? false;
 
 		if (!this.settings.tokens?.accessToken) {
-			if (!silent) {
+			if (!silent && !suppressNotices) {
 				new Notice("Sign in to Google Drive in plugin settings before syncing.");
 			}
 			return null;
 		}
 
 		if (this.engine.isSyncing()) {
-			if (!silent) {
+			if (!silent && !suppressNotices) {
 				new Notice("Google Drive sync is already running.");
 			}
 			return null;
@@ -627,67 +783,80 @@ export default class DriveE2EESyncPlugin extends Plugin {
 		this.setRibbonSyncing(true);
 		this.setStatusBar("Drive sync: starting...", undefined, "syncing");
 
-		try {
-			const summary = await this.engine.runSync(abortController.signal);
-			this.lastSummary = summary;
-			this.settingTab?.update();
-			this.setStatusBar(`Drive sync: synced ${formatTimeHHMM(summary.finishedAt)}`);
+		const runPromise = (async (): Promise<SyncRunSummary | null> => {
+			try {
+				const summary = await this.engine.runSync(abortController.signal);
+				this.lastSummary = summary;
+				this.settingTab?.update();
+				this.setStatusBar(`Drive sync: synced ${formatTimeHHMM(summary.finishedAt)}`);
 
-			const hasIssues =
-				summary.errors.length > 0 ||
-				summary.conflicts.length > 0 ||
-				summary.skippedMobileLimit.length > 0;
-			if (!silent || hasIssues) {
-				const parts = [
-					`+${summary.uploaded} up`,
-					`+${summary.downloaded} down`,
-				];
-				if (summary.renamedLocal + summary.renamedRemote > 0) {
-					parts.push(
-						`${summary.renamedLocal + summary.renamedRemote} renamed`
+				const hasIssues =
+					summary.errors.length > 0 ||
+					summary.conflicts.length > 0 ||
+					summary.skippedMobileLimit.length > 0;
+				if ((!silent || hasIssues) && !suppressNotices) {
+					const parts = [
+						`+${summary.uploaded} up`,
+						`+${summary.downloaded} down`,
+					];
+					if (summary.renamedLocal + summary.renamedRemote > 0) {
+						parts.push(
+							`${summary.renamedLocal + summary.renamedRemote} renamed`
+						);
+					}
+					if (summary.deletedLocal + summary.deletedRemote > 0) {
+						parts.push(
+							`${summary.deletedLocal + summary.deletedRemote} deleted`
+						);
+					}
+					if (summary.conflicts.length > 0) {
+						parts.push(`${summary.conflicts.length} conflict(s)`);
+					}
+					if (summary.skippedMobileLimit.length > 0) {
+						parts.push(`${summary.skippedMobileLimit.length} skipped (mobile limit)`);
+					}
+					if (summary.errors.length > 0) {
+						parts.push(`${summary.errors.length} error(s)`);
+					}
+					new Notice(`Drive sync finished: ${parts.join(", ")}.`);
+				}
+				return summary;
+			} catch (err) {
+				if (err instanceof PassphraseMismatchError) {
+					this.sessionPassphrase = null;
+					this.setStatusBar(
+						"Drive sync: wrong passphrase",
+						"Encryption passphrase does not match the remote vault.",
+						"error"
 					);
+					if (!suppressNotices) {
+						new Notice(
+							"Passphrase mismatch: the passphrase does not match your encrypted Google Drive vault. No files were modified."
+						);
+					}
+					return null;
 				}
-				if (summary.deletedLocal + summary.deletedRemote > 0) {
-					parts.push(
-						`${summary.deletedLocal + summary.deletedRemote} deleted`
-					);
+				const msg = extractErrorMessage(err);
+				this.setStatusBar("Drive sync: error", msg, "error");
+				if (!silent && !suppressNotices) {
+					new Notice(`Google Drive sync failed: ${msg}`);
 				}
-				if (summary.conflicts.length > 0) {
-					parts.push(`${summary.conflicts.length} conflict(s)`);
-				}
-				if (summary.skippedMobileLimit.length > 0) {
-					parts.push(`${summary.skippedMobileLimit.length} skipped (mobile limit)`);
-				}
-				if (summary.errors.length > 0) {
-					parts.push(`${summary.errors.length} error(s)`);
-				}
-				new Notice(`Drive sync finished: ${parts.join(", ")}.`);
-			}
-			return summary;
-		} catch (err) {
-			if (err instanceof PassphraseMismatchError) {
-				this.sessionPassphrase = null;
-				this.setStatusBar(
-					"Drive sync: wrong passphrase",
-					"Encryption passphrase does not match the remote vault.",
-					"error"
-				);
-				new Notice(
-					"Passphrase mismatch: the passphrase does not match your encrypted Google Drive vault. No files were modified."
-				);
 				return null;
+			} finally {
+				if (this.activeSyncAbortController === abortController) {
+					this.activeSyncAbortController = null;
+				}
+				this.setRibbonSyncing(false);
 			}
-			const msg = extractErrorMessage(err);
-			this.setStatusBar("Drive sync: error", msg, "error");
-			if (!silent) {
-				new Notice(`Google Drive sync failed: ${msg}`);
-			}
-			return null;
+		})();
+
+		this.activeSyncPromise = runPromise;
+		try {
+			return await runPromise;
 		} finally {
-			if (this.activeSyncAbortController === abortController) {
-				this.activeSyncAbortController = null;
+			if (this.activeSyncPromise === runPromise) {
+				this.activeSyncPromise = null;
 			}
-			this.setRibbonSyncing(false);
 		}
 	}
 

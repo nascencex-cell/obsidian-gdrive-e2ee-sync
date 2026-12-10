@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	App,
 	ButtonComponent,
+	Platform,
 	Setting,
 	TFile,
+	Tasks,
 	type Command,
 	type DropdownComponent,
 	type EventRef,
@@ -15,7 +17,8 @@ import {
 	type ToggleComponent,
 } from "obsidian";
 import DriveE2EESyncPlugin from "../src/main";
-import { DEFAULT_SETTINGS, type PluginSettings } from "../src/types";
+import { SyncEngine } from "../src/sync/syncEngine";
+import { DEFAULT_SETTINGS, type PluginSettings, type SyncRunSummary } from "../src/types";
 import { DriveE2EESyncSettingTab } from "../src/ui/settingsTab";
 import {
 	ConfirmModeMigrationModal,
@@ -456,6 +459,9 @@ describe("DriveE2EESyncSettingTab (Obsidian 1.14 declarative settings)", () => {
 			"autoSyncEnabled",
 			"autoSyncIntervalMinutes",
 			"syncOnModifyDebounceSeconds",
+			"syncOnStartup",
+			"syncOnQuit",
+			"syncOnQuitTimeoutSeconds",
 			"conflictStrategy",
 			"excludePatterns",
 		]);
@@ -555,6 +561,30 @@ describe("DriveE2EESyncSettingTab (Obsidian 1.14 declarative settings)", () => {
 			expect(mobileLimitCtrl.validate(-1)).toBeTypeOf("string");
 			expect(mobileLimitCtrl.validate(0)).toBeUndefined();
 		}
+
+		const quitTimeoutItem = allControls.find(
+			(c) => c.control.key === "syncOnQuitTimeoutSeconds"
+		);
+		expect(
+			typeof quitTimeoutItem?.control.disabled === "function"
+				? quitTimeoutItem.control.disabled()
+				: quitTimeoutItem?.control.disabled
+		).toBe(true);
+
+		await tab.setControlValue("syncOnQuit", true);
+		expect(plugin.settings.syncOnQuit).toBe(true);
+		expect(
+			typeof quitTimeoutItem?.control.disabled === "function"
+				? quitTimeoutItem.control.disabled()
+				: quitTimeoutItem?.control.disabled
+		).toBe(false);
+
+		const quitTimeoutCtrl = quitTimeoutItem?.control;
+		if (quitTimeoutCtrl?.type === "number" && quitTimeoutCtrl.validate) {
+			expect(quitTimeoutCtrl.validate(2)).toBeTypeOf("string");
+			expect(quitTimeoutCtrl.validate(15)).toBeUndefined();
+			expect(quitTimeoutCtrl.validate(121)).toBeTypeOf("string");
+		}
 	});
 
 	it("reads and mutates all control keys via getControlValue / setControlValue", async () => {
@@ -616,6 +646,17 @@ describe("DriveE2EESyncSettingTab (Obsidian 1.14 declarative settings)", () => {
 
 		await tab.setControlValue("syncOnModifyDebounceSeconds", 10);
 		expect(tab.getControlValue("syncOnModifyDebounceSeconds")).toBe(10);
+
+		await tab.setControlValue("syncOnStartup", true);
+		expect(tab.getControlValue("syncOnStartup")).toBe(true);
+
+		await tab.setControlValue("syncOnQuit", true);
+		expect(tab.getControlValue("syncOnQuit")).toBe(true);
+
+		await tab.setControlValue("syncOnQuitTimeoutSeconds", 45);
+		expect(tab.getControlValue("syncOnQuitTimeoutSeconds")).toBe(45);
+		await tab.setControlValue("syncOnQuitTimeoutSeconds", 1);
+		expect(tab.getControlValue("syncOnQuitTimeoutSeconds")).toBe(45);
 
 		await tab.setControlValue("conflictStrategy", "newer-wins");
 		expect(tab.getControlValue("conflictStrategy")).toBe("newer-wins");
@@ -784,6 +825,277 @@ describe("DriveE2EESyncPlugin entrypoint compliance", () => {
 		expect(saveDataSpy).toHaveBeenCalled();
 
 		plugin.onunload();
+	});
+
+	it("runs silent startup sync only when syncOnStartup is enabled", async () => {
+		const makeToken = () => ({
+			accessToken: "ya29.startup",
+			refreshToken: "1//refresh",
+			expiresAt: Date.now() + 3600_000,
+			scope: "https://www.googleapis.com/auth/drive.file",
+			tokenType: "Bearer",
+		});
+
+		const dummySummary: SyncRunSummary = {
+			startedAt: 1,
+			finishedAt: 2,
+			uploaded: 0,
+			downloaded: 0,
+			deletedLocal: 0,
+			deletedRemote: 0,
+			renamedRemote: 0,
+			renamedLocal: 0,
+			conflicts: [],
+			skippedMobileLimit: [],
+			errors: [],
+		};
+
+		// Enabled with remembered passphrase -> runs syncNow({ silent: true }) on layout ready
+		const app1 = new App();
+		const plugin1 = new DriveE2EESyncPlugin(app1, {
+			id: "encrypted-drive-sync",
+			name: "Encrypted Drive Sync",
+			version: "1.0.3",
+			minAppVersion: "1.14.0",
+			author: "nascencex-cell",
+			description: "Test manifest.",
+		} as never);
+		vi.spyOn(plugin1, "addStatusBarItem").mockImplementation(
+			() => createMockDomElement("div") as unknown as HTMLElement
+		);
+		await plugin1.saveData({
+			settings: {
+				...DEFAULT_SETTINGS,
+				tokens: makeToken(),
+				encryptionMode: "pqc",
+				rememberPassphrase: true,
+				savedPassphrase: "my-secret-passphrase",
+				syncOnStartup: true,
+			},
+			syncState: { entries: {}, pendingUploads: {}, lastSyncAt: null },
+		});
+		const runSyncSpy1 = vi
+			.spyOn(SyncEngine.prototype, "runSync")
+			.mockResolvedValue(dummySummary);
+
+		await plugin1.onload();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(runSyncSpy1).toHaveBeenCalledTimes(1);
+		plugin1.onunload();
+
+		// Disabled -> does not run startup sync
+		runSyncSpy1.mockClear();
+		const app2 = new App();
+		const plugin2 = new DriveE2EESyncPlugin(app2, {
+			id: "encrypted-drive-sync",
+			name: "Encrypted Drive Sync",
+			version: "1.0.3",
+			minAppVersion: "1.14.0",
+			author: "nascencex-cell",
+			description: "Test manifest.",
+		} as never);
+		vi.spyOn(plugin2, "addStatusBarItem").mockImplementation(
+			() => createMockDomElement("div") as unknown as HTMLElement
+		);
+		await plugin2.saveData({
+			settings: {
+				...DEFAULT_SETTINGS,
+				tokens: makeToken(),
+				encryptionMode: "plain",
+				syncOnStartup: false,
+			},
+			syncState: { entries: {}, pendingUploads: {}, lastSyncAt: null },
+		});
+
+		await plugin2.onload();
+		await Promise.resolve();
+		expect(runSyncSpy1).not.toHaveBeenCalled();
+		plugin2.onunload();
+	});
+
+	it("flushes changes on workspace quit, aborts stalled sync after timeout, and skips locked vaults silently", async () => {
+		const workspaceHandlers: Record<string, (...args: unknown[]) => unknown> = {};
+		const app = new App();
+		(app.workspace as { on: (name: string, cb: (...args: unknown[]) => unknown) => unknown }).on = (
+			name,
+			cb
+		) => {
+			workspaceHandlers[name] = cb;
+			return {};
+		};
+
+		const plugin = new DriveE2EESyncPlugin(app, {
+			id: "encrypted-drive-sync",
+			name: "Encrypted Drive Sync",
+			version: "1.0.3",
+			minAppVersion: "1.14.0",
+			author: "nascencex-cell",
+			description: "Test manifest.",
+		} as never);
+		vi.spyOn(plugin, "addStatusBarItem").mockImplementation(
+			() => createMockDomElement("div") as unknown as HTMLElement
+		);
+
+		await plugin.saveData({
+			settings: {
+				...DEFAULT_SETTINGS,
+				tokens: {
+					accessToken: "ya29.quit",
+					refreshToken: "1//refresh",
+					expiresAt: Date.now() + 3600_000,
+					scope: "https://www.googleapis.com/auth/drive.file",
+					tokenType: "Bearer",
+				},
+				encryptionMode: "pqc",
+				rememberPassphrase: true,
+				savedPassphrase: "quit-passphrase",
+				syncOnQuit: true,
+				syncOnQuitTimeoutSeconds: 3,
+			},
+			syncState: { entries: {}, pendingUploads: {}, lastSyncAt: null },
+		});
+
+		const dummySummary: SyncRunSummary = {
+			startedAt: 1,
+			finishedAt: 2,
+			uploaded: 1,
+			downloaded: 0,
+			deletedLocal: 0,
+			deletedRemote: 0,
+			renamedRemote: 0,
+			renamedLocal: 0,
+			conflicts: [],
+			skippedMobileLimit: [],
+			errors: [],
+		};
+
+		const runSyncSpy = vi
+			.spyOn(SyncEngine.prototype, "runSync")
+			.mockResolvedValueOnce(dummySummary);
+
+		await plugin.onload();
+		expect(workspaceHandlers.quit).toBeDefined();
+
+		// 1. Normal quit flush adds task and completes cleanly
+		const tasks1 = new Tasks();
+		workspaceHandlers.quit(tasks1);
+		expect(tasks1.isEmpty()).toBe(false);
+		await tasks1.promise();
+		expect(runSyncSpy).toHaveBeenCalledTimes(1);
+
+		// 2. Stalled quit sync aborts cleanly once syncOnQuitTimeoutSeconds elapses
+		vi.useFakeTimers();
+		try {
+			let capturedSignal: AbortSignal | undefined;
+			runSyncSpy.mockImplementationOnce(
+				(signal?: AbortSignal) =>
+					new Promise<SyncRunSummary>((_resolve, reject) => {
+						capturedSignal = signal;
+						signal?.addEventListener("abort", () => {
+							reject(new Error("Aborted by quit timeout"));
+						});
+					})
+			);
+
+			const tasks2 = new Tasks();
+			workspaceHandlers.quit(tasks2);
+			expect(tasks2.isEmpty()).toBe(false);
+			await vi.advanceTimersByTimeAsync(3100);
+			await tasks2.promise();
+			expect(capturedSignal?.aborted).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+
+		// 3. Locked vault (no session passphrase in encrypted mode) skips without queuing or prompting
+		await plugin.setRememberPassphrase(false);
+		await plugin.setSessionPassphrase("");
+		runSyncSpy.mockClear();
+
+		const tasks3 = new Tasks();
+		workspaceHandlers.quit(tasks3);
+		expect(tasks3.isEmpty()).toBe(true);
+		expect(runSyncSpy).not.toHaveBeenCalled();
+
+		plugin.onunload();
+	});
+
+	it("triggers background flush on mobile visibilitychange hidden when syncOnQuit is enabled", async () => {
+		const originalDesktop = Platform.isDesktop;
+		const originalDesktopApp = Platform.isDesktopApp;
+		const originalMobile = Platform.isMobile;
+		const originalMobileApp = Platform.isMobileApp;
+		const docObj = activeDocument as unknown as {
+			visibilityState: string;
+			dispatchEvent: (ev: { type: string }) => boolean;
+		};
+
+		try {
+			Platform.isDesktop = false;
+			Platform.isDesktopApp = false;
+			Platform.isMobile = true;
+			Platform.isMobileApp = true;
+			docObj.visibilityState = "visible";
+
+			const app = new App();
+			const plugin = new DriveE2EESyncPlugin(app, {
+				id: "encrypted-drive-sync",
+				name: "Encrypted Drive Sync",
+				version: "1.0.3",
+				minAppVersion: "1.14.0",
+				author: "nascencex-cell",
+				description: "Test manifest.",
+			} as never);
+			vi.spyOn(plugin, "addStatusBarItem").mockImplementation(
+				() => createMockDomElement("div") as unknown as HTMLElement
+			);
+
+			await plugin.saveData({
+				settings: {
+					...DEFAULT_SETTINGS,
+					tokens: {
+						accessToken: "ya29.mobile",
+						refreshToken: "1//refresh",
+						expiresAt: Date.now() + 3600_000,
+						scope: "https://www.googleapis.com/auth/drive.file",
+						tokenType: "Bearer",
+					},
+					encryptionMode: "plain",
+					syncOnQuit: true,
+				},
+				syncState: { entries: {}, pendingUploads: {}, lastSyncAt: null },
+			});
+
+			const runSyncSpy = vi.spyOn(SyncEngine.prototype, "runSync").mockResolvedValue({
+				startedAt: 1,
+				finishedAt: 2,
+				uploaded: 0,
+				downloaded: 1,
+				deletedLocal: 0,
+				deletedRemote: 0,
+				renamedRemote: 0,
+				renamedLocal: 0,
+				conflicts: [],
+				skippedMobileLimit: [],
+				errors: [],
+			});
+
+			await plugin.onload();
+			docObj.visibilityState = "hidden";
+			docObj.dispatchEvent({ type: "visibilitychange" });
+			await Promise.resolve();
+			await Promise.resolve();
+
+			expect(runSyncSpy).toHaveBeenCalledTimes(1);
+			plugin.onunload();
+		} finally {
+			Platform.isDesktop = originalDesktop;
+			Platform.isDesktopApp = originalDesktopApp;
+			Platform.isMobile = originalMobile;
+			Platform.isMobileApp = originalMobileApp;
+			docObj.visibilityState = "visible";
+		}
 	});
 });
 

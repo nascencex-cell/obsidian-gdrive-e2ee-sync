@@ -106,6 +106,12 @@ export class DriveE2EESyncSettingTab extends PluginSettingTab {
 				return this.plugin.settings.autoSyncIntervalMinutes;
 			case "syncOnModifyDebounceSeconds":
 				return this.plugin.settings.syncOnModifyDebounceSeconds;
+			case "syncOnStartup":
+				return this.plugin.settings.syncOnStartup;
+			case "syncOnQuit":
+				return this.plugin.settings.syncOnQuit;
+			case "syncOnQuitTimeoutSeconds":
+				return this.plugin.settings.syncOnQuitTimeoutSeconds;
 			case "conflictStrategy":
 				return this.plugin.settings.conflictStrategy;
 			case "excludePatterns":
@@ -235,6 +241,28 @@ export class DriveE2EESyncSettingTab extends PluginSettingTab {
 						: Number(typeof value === "string" ? value.trim() : value);
 				if (Number.isFinite(parsed) && parsed >= 0) {
 					this.plugin.settings.syncOnModifyDebounceSeconds = Math.floor(parsed);
+					await this.plugin.saveSettings();
+				}
+				return;
+			}
+			case "syncOnStartup": {
+				this.plugin.settings.syncOnStartup = Boolean(value);
+				await this.plugin.saveSettings();
+				return;
+			}
+			case "syncOnQuit": {
+				this.plugin.settings.syncOnQuit = Boolean(value);
+				await this.plugin.saveSettings();
+				this.refreshDomState();
+				return;
+			}
+			case "syncOnQuitTimeoutSeconds": {
+				const parsed =
+					typeof value === "number"
+						? value
+						: Number(typeof value === "string" ? value.trim() : value);
+				if (Number.isFinite(parsed) && parsed >= 3 && parsed <= 120) {
+					this.plugin.settings.syncOnQuitTimeoutSeconds = Math.floor(parsed);
 					await this.plugin.saveSettings();
 				}
 				return;
@@ -583,6 +611,45 @@ export class DriveE2EESyncSettingTab extends PluginSettingTab {
 			},
 		};
 
+		const syncOnStartupControl: SettingDefinitionControl = {
+			name: "Sync on startup",
+			desc: "Automatically run a silent sync when Obsidian finishes loading. In encrypted modes, enable Remember passphrase on this device so startup sync can unlock automatically.",
+			control: {
+				type: "toggle",
+				key: "syncOnStartup",
+				defaultValue: false,
+			},
+		};
+
+		const syncOnQuitControl: SettingDefinitionControl = {
+			name: "Sync before quit",
+			desc: "Automatically flush unsynced changes when closing Obsidian on desktop (or when moving Obsidian to the background on mobile). Requires an unlocked or remembered passphrase in encrypted modes.",
+			control: {
+				type: "toggle",
+				key: "syncOnQuit",
+				defaultValue: false,
+			},
+		};
+
+		const syncOnQuitTimeoutControl: SettingDefinitionControl = {
+			name: "Quit sync timeout (seconds)",
+			desc: "Maximum seconds to wait for pre-quit sync before letting Obsidian close cleanly (resumable chunk progress is saved for the next launch).",
+			control: {
+				type: "number",
+				key: "syncOnQuitTimeoutSeconds",
+				placeholder: "15",
+				defaultValue: 15,
+				min: 3,
+				max: 120,
+				step: 1,
+				disabled: () => !this.plugin.settings.syncOnQuit,
+				validate: (val: number) =>
+					Number.isFinite(val) && val >= 3 && val <= 120
+						? undefined
+						: "Timeout must be between 3 and 120 seconds.",
+			},
+		};
+
 		const conflictStrategyControl: SettingDefinitionControl = {
 			name: "Conflict resolution",
 			desc: "How to handle files modified independently on multiple offline devices.",
@@ -645,6 +712,9 @@ export class DriveE2EESyncSettingTab extends PluginSettingTab {
 				autoSyncControl,
 				autoSyncIntervalControl,
 				modifyDebounceControl,
+				syncOnStartupControl,
+				syncOnQuitControl,
+				syncOnQuitTimeoutControl,
 				conflictStrategyControl,
 				excludePatternsControl,
 				manualSyncRender,

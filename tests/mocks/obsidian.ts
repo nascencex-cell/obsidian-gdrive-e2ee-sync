@@ -319,11 +319,33 @@ export class App {
       onLayoutReady: (cb: () => unknown) => {
         cb();
       },
+      on: (_name: string, _cb: (...args: unknown[]) => unknown) => ({}),
     };
     this.metadataCache = {};
     this.fileManager = {
       trashFile: async (_file: TAbstractFile): Promise<void> => {},
     };
+  }
+}
+
+export class Tasks {
+  private readonly items: Array<Promise<unknown>> = [];
+
+  add(callback: () => Promise<unknown>): void {
+    this.items.push(callback());
+  }
+
+  addPromise(promise: Promise<unknown>): void {
+    this.items.push(promise);
+  }
+
+  isEmpty(): boolean {
+    return this.items.length === 0;
+  }
+
+  async promise(): Promise<unknown> {
+    await Promise.all(this.items);
+    return undefined;
   }
 }
 
@@ -355,7 +377,15 @@ export class Plugin {
     _title: string,
     _callback: (evt: MouseEvent) => unknown
   ): HTMLElement {
-    return {} as HTMLElement;
+    return {
+      setText: () => {},
+      addClass: () => {},
+      removeClass: () => {},
+      toggleClass: () => {},
+      setAttr: () => {},
+      removeAttribute: () => {},
+      addEventListener: () => {},
+    } as unknown as HTMLElement;
   }
 
   addStatusBarItem(): HTMLElement {
@@ -363,7 +393,10 @@ export class Plugin {
       setText: () => {},
       addClass: () => {},
       removeClass: () => {},
+      toggleClass: () => {},
       setAttr: () => {},
+      removeAttribute: () => {},
+      addEventListener: () => {},
     } as unknown as HTMLElement;
   }
 
@@ -378,6 +411,19 @@ export class Plugin {
   }
 
   registerEvent(_eventRef: unknown): void {}
+
+  registerDomEvent(
+    el: EventTarget,
+    type: string,
+    callback: (this: HTMLElement, ev: Event) => unknown,
+    options?: boolean | AddEventListenerOptions
+  ): void {
+    (el as { addEventListener?: (t: string, cb: unknown, opts?: unknown) => void })?.addEventListener?.(
+      type,
+      callback,
+      options
+    );
+  }
 
   registerObsidianProtocolHandler(
     _action: string,

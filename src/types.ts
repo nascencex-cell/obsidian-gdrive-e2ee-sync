@@ -93,6 +93,9 @@ export interface PluginSettings {
   savedPassphrase: string;
   chunkSizeBytes: number;
   autoSyncEnabled: boolean;
+  syncOnStartup: boolean;
+  syncOnQuit: boolean;
+  syncOnQuitTimeoutSeconds: number;
   autoSyncIntervalMinutes: number;
   syncOnModifyDebounceSeconds: number;
   conflictStrategy: ConflictStrategy;
@@ -117,6 +120,9 @@ export const DEFAULT_SETTINGS: PluginSettings = {
   savedPassphrase: "",
   chunkSizeBytes: 4194304,
   autoSyncEnabled: false,
+  syncOnStartup: false,
+  syncOnQuit: false,
+  syncOnQuitTimeoutSeconds: 15,
   autoSyncIntervalMinutes: 15,
   syncOnModifyDebounceSeconds: 30,
   conflictStrategy: "keep-both",

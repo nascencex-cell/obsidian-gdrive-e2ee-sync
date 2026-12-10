@@ -6,7 +6,7 @@
 
 ## English
 
-**Encrypted Drive Sync** (`v1.0.2`, requires Obsidian `1.14.0+`) synchronizes your Obsidian vault—from lightweight Markdown notes to multi-gigabyte media attachments—directly with your own **Google Drive** (including 2 TB / 5 TB / 20 TB Google One storage plans) across **Windows, macOS, Linux, iOS, and Android**, with **switchable Post-Quantum Hybrid Encryption (`ML-KEM-1024 + X25519 + AES-256-GCM`)**, **Classic E2EE (`AES-256-GCM`)**, or **Plaintext** storage.
+**Encrypted Drive Sync** (`v1.0.3`, requires Obsidian `1.14.0+`) synchronizes your Obsidian vault—from lightweight Markdown notes to multi-gigabyte media attachments—directly with your own **Google Drive** (including 2 TB / 5 TB / 20 TB Google One storage plans) across **Windows, macOS, Linux, iOS, and Android**, with **switchable Post-Quantum Hybrid Encryption (`ML-KEM-1024 + X25519 + AES-256-GCM`)**, **Classic E2EE (`AES-256-GCM`)**, or **Plaintext** storage.
 
 ### Key Features
 
@@ -25,6 +25,9 @@
 - **Conflict-Safe Multi-Device Offline & Online Sync**:
   - Designed for both **4+ offline devices** and **simultaneous online edits**: uses three-way reconciliation (**Local vs. Local Sync Index vs. Google Drive**) paired with **ETag (`If-Match`) + revision CAS pre-flight guards** so concurrent online overwrites (`HTTP 412` / revision mismatch) automatically pivot into conflict preservation with zero silent overwrites.
   - Default **`keep-both`** conflict resolution preserves local edits as `<name>.conflict-<deviceId>-<timestamp>.<ext>` and syncs the copy to Google Drive so every device sees both versions with **zero data loss**. Also supports `newer-wins`, `local-wins`, and `remote-wins`.
+- **Automatic Lifecycle Sync (Startup, Pre-Quit & Background)**:
+  - Optional **Sync on startup** runs a silent sync automatically as soon as Obsidian finishes loading (with optional **Remember passphrase** for unattended encrypted vaults).
+  - Optional **Sync before quit** flushes unsynced edits via Obsidian's `workspace.on("quit")` lifecycle hook on desktop (with a configurable `3–120s` **Quit sync timeout** so Obsidian never hangs on exit) and on `visibilitychange` when backgrounding on mobile.
 - **Privacy & Safety Defaults**:
   - `<configDir>/plugins/encrypted-drive-sync/**` (respecting custom `Vault#configDir`, e.g. `.obsidian/plugins/encrypted-drive-sync/**` containing OAuth tokens, client secret, and saved passphrase), `.git/**`, `.ogd-keyring.json`, `*.ogdtmp`, and `*.ogdpart` are **unconditionally excluded** from user-file sync.
   - Remote key-check verification (`PassphraseMismatchError`) stops immediately before modifying any local or remote file if a wrong passphrase is entered on a new device.
@@ -150,7 +153,7 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 
 ## 中文说明
 
-**Encrypted Drive Sync**（`v1.0.2`，需 Obsidian `1.14.0+`）是一款跨平台 Obsidian 同步插件，支持将你的笔记与大体积附件（PDF、视频、音频、归档包等）直接同步到你自己的 **Google Drive**（充分利用 2TB / 5TB / 20TB Google One 网盘空间），全面支持 **Windows、macOS、Linux、iOS 和 Android**，支持 **后量子混合端到端加密（`ML-KEM-1024 + X25519 + AES-256-GCM`）**、**经典端到端加密（`AES-256-GCM`）** 与 **明文模式** 自由切换。
+**Encrypted Drive Sync**（`v1.0.3`，需 Obsidian `1.14.0+`）是一款跨平台 Obsidian 同步插件，支持将你的笔记与大体积附件（PDF、视频、音频、归档包等）直接同步到你自己的 **Google Drive**（充分利用 2TB / 5TB / 20TB Google One 网盘空间），全面支持 **Windows、macOS、Linux、iOS 和 Android**，支持 **后量子混合端到端加密（`ML-KEM-1024 + X25519 + AES-256-GCM`）**、**经典端到端加密（`AES-256-GCM`）** 与 **明文模式** 自由切换。
 
 ### 核心特性
 
@@ -169,6 +172,9 @@ In **`pqc`** mode, every file is encapsulated to your vault's public `ML-KEM-102
 - **离线 + 同时在线双场景冲突安全同步**：
   - 采用 **本地文件 / 本地同步索引 / Google Drive 云端** 三方比对，并结合 **ETag（`If-Match`）与版本 CAS 前置校验**：即便多台设备**同时在线**修改同一篇笔记触发 `HTTP 412` 并发冲突，也会自动转入冲突保留流程，绝不静默覆盖。
   - 默认冲突策略为 **`keep-both`（保留双版本）**：当多台设备编辑同一篇笔记时，自动将本地版本另存为 `<文件名>.conflict-<设备ID>-<时间戳>.<扩展名>` 并同步到云端，确保所有设备都能看到两个版本，**绝不丢数据**。同时支持 `newer-wins`、`local-wins`、`remote-wins`。
+- **生命周期自动同步（启动拉取 + 退出前提交）**：
+  - 支持开启 **Sync on startup（启动时自动同步）**，在打开 Obsidian 加载就绪后自动静默拉取最新云端变更（配合 **Remember passphrase** 可在加密模式下免弹窗静默解锁）。
+  - 支持开启 **Sync before quit（退出前自动同步）**，桌面端通过 Obsidian 原生 `workspace.on("quit")` 钩子在关闭前冲刷未同步修改（含可配置 `3–120 秒` 退出超时上限，超时自动安全中断并保留断点续传进度，绝不卡死窗口），移动端在切入后台（`visibilitychange`）时尽力冲刷同步。
 - **内置安全防线**：
   - 插件自身配置目录 `<configDir>/plugins/encrypted-drive-sync/**`（自动适配自定义 `Vault#configDir`，默认 `.obsidian/plugins/encrypted-drive-sync/**`，包含 OAuth 凭证、密钥、本地记住的口令）、`.git/**`、`.ogd-keyring.json`、`*.ogdtmp` 与 `*.ogdpart` 会被**强制排除**，绝不作为普通笔记同步。
   - 新设备输入错误加密口令时，校验云端 `keyCheck` 失败会立即抛出 `PassphraseMismatchError` 并中止，绝不覆盖或损坏任何文件。

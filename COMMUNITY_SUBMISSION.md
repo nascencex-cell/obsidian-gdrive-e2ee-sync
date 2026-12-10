@@ -6,22 +6,22 @@ This checklist covers everything required to publish **Encrypted Drive Sync** (`
 
 ---
 
-## 1. Pre-Submission Checklist (Verified for `1.0.2`)
+## 1. Pre-Submission Checklist (Verified for `1.0.3`)
 
 - [x] **Public GitHub repository**: [`nascencex-cell/obsidian-gdrive-e2ee-sync`](https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync) with `README.md`, `LICENSE` (MIT), `manifest.json`, and `versions.json`.
 - [x] **`manifest.json`** complies with all Obsidian Community Plugin rules:
   - `"id": "encrypted-drive-sync"` (pure `[a-z-]`, no digits, no `"obsidian"`, confirmed unique across all listed plugins).
   - `"name": "Encrypted Drive Sync"` (no `"obsidian"`, no trailing `"Plugin"`, confirmed unique).
-  - `"version": "1.0.2"` (strict SemVer, matches `package.json` `"version"`).
-  - `"minAppVersion": "1.14.0"` (present in `versions.json`: `{"1.0.1": "1.5.0", "1.0.2": "1.14.0"}`; uses Obsidian 1.13+/1.14 declarative `PluginSettingTab#getSettingDefinitions()` settings search API and `DataAdapter#appendBinary`).
+  - `"version": "1.0.3"` (strict SemVer, matches `package.json` `"version"`).
+  - `"minAppVersion": "1.14.0"` (present in `versions.json`: `{"1.0.1": "1.5.0", "1.0.2": "1.14.0", "1.0.3": "1.14.0"}`; uses Obsidian 1.13+/1.14 declarative `PluginSettingTab#getSettingDefinitions()` settings search API and `DataAdapter#appendBinary`).
   - `"description"` is 126 characters (`<= 250`) and ends with a period (`.`).
   - `"author": "nascencex-cell"` and `"authorUrl": "https://github.com/nascencex-cell"`.
   - `"isDesktopOnly": false` (mobile-safe: pure `DataAdapter` cross-platform chunked I/O, zero `fetch()`, zero `WebAssembly`, zero `require()`, zero top-level Node/Electron imports).
-- [x] **GitHub Release `1.0.2`** published (exact tag `1.0.2`, **without** a `v` prefix) with SLSA build provenance attestations (`actions/attest-build-provenance@v2`) and standalone assets attached:
+- [x] **GitHub Release `1.0.3`** published (exact tag `1.0.3`, **without** a `v` prefix) with SLSA build provenance attestations (`actions/attest-build-provenance@v4`) and standalone assets attached:
   1. `main.js`
   2. `manifest.json`
   3. `styles.css`
-  Release URL: <https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync/releases/tag/1.0.2>
+  Release URL: <https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync/releases/tag/1.0.3>
 - [x] **Automated lint, tests & build**: `npm run typecheck`, `npm run lint` (`eslint-plugin-obsidianmd` with `--max-warnings 0`), `npm test`, and `npm run build` pass cleanly.
 
 ---
@@ -34,7 +34,7 @@ This checklist covers everything required to publish **Encrypted Drive Sync** (`
    - **Repository**: `nascencex-cell/obsidian-gdrive-e2ee-sync` (`https://github.com/nascencex-cell/obsidian-gdrive-e2ee-sync`)
    - **Tested platforms**: Check `Windows` (plus any additional platforms you personally verify via BRAT).
 
-After initial approval, future updates only require pushing a new GitHub tag (e.g., `1.0.2` without `v`) matching `manifest.json` — `.github/workflows/release.yml` automatically runs typecheck, unit tests, `npm run lint`, builds the bundle, attests build provenance (`actions/attest-build-provenance@v2`), and publishes the release assets.
+After initial approval, future updates only require pushing a new GitHub tag (e.g., `1.0.3` without `v`) matching `manifest.json` — `.github/workflows/release.yml` automatically runs typecheck, unit tests, `npm run lint`, builds the bundle, attests build provenance (`actions/attest-build-provenance@v4`), and publishes the release assets.
 
 ---
 
@@ -43,10 +43,10 @@ After initial approval, future updates only require pushing a new GitHub tag (e.
 ```markdown
 ### Plugin summary
 
-**Encrypted Drive Sync** (`1.0.2`, `minAppVersion: 1.14.0`) synchronizes Obsidian vaults (notes and large attachments) directly with the user's own Google Drive account using OAuth 2.0 (BYO Google Cloud credentials), supporting:
+**Encrypted Drive Sync** (`1.0.3`, `minAppVersion: 1.14.0`) synchronizes Obsidian vaults (notes and large attachments) directly with the user's own Google Drive account using OAuth 2.0 (BYO Google Cloud credentials), supporting:
 - Switchable **Post-Quantum Hybrid (`ML-KEM-1024 + X25519 + AES-256-GCM + HKDF-SHA-384 + Argon2id`)** with zero-upload passphrase rotation, **Classic E2EE (`AES-256-GCM`)** (both with optional deterministic filename encryption), and **Plaintext** storage modes, plus live vault migration.
 - 256 KiB-aligned resumable chunked uploads (`HTTP 308`), `.ogdpart` resumable downloads, pure `DataAdapter` cross-platform chunked I/O (`DataAdapter#appendBinary` staged writes + single-active-file slice cache), and transport-drop exponential backoff retries via Obsidian's `requestUrl` (no `fetch()`, no `require("fs")`, no top-level Node/Electron imports).
-- Obsidian 1.14 declarative settings (`PluginSettingTab#getSettingDefinitions()`) for full global settings search indexing, optimistic concurrency control (`ETag` / `If-Match` / `headRevisionId` CAS check), zero-bandwidth cloud & local rename/move tracking, and three-way offline conflict-safe sync across multiple devices (`keep-both`, `newer-wins`, `local-wins`, `remote-wins`).
+- Obsidian 1.14 declarative settings (`PluginSettingTab#getSettingDefinitions()`) for full global settings search indexing, optional Sync on startup and timeout-bounded Sync before quit (`workspace.on("quit")` / mobile background flush), optimistic concurrency control (`ETag` / `If-Match` / `headRevisionId` CAS check), zero-bandwidth cloud & local rename/move tracking, and three-way offline conflict-safe sync across multiple devices (`keep-both`, `newer-wins`, `local-wins`, `remote-wins`).
 - Unconditional `Vault#configDir`-aware exclusion of the plugin's own credentials folder (`<configDir>/plugins/encrypted-drive-sync/**`), `.ogd-keyring.json`, `*.ogdtmp`, `*.ogdpart`, and `.git/**`.
 
 ### Network / external services disclosure
